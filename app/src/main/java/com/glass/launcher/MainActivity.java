@@ -314,10 +314,18 @@ public class MainActivity extends Activity {
     void openSetting(String action){try{startActivity(new Intent(action));}catch(Exception e){Toast.makeText(this,"Setting unavailable",Toast.LENGTH_SHORT).show();}}
     void openSetting(String action,Uri uri){try{startActivity(new Intent(action,uri));}catch(Exception e){Toast.makeText(this,"Unable to open setting",Toast.LENGTH_SHORT).show();}}
     void toggleTorch(){
+        if(Build.VERSION.SDK_INT>=23 && checkSelfPermission(android.Manifest.permission.CAMERA)!=PackageManager.PERMISSION_GRANTED){
+            requestPermissions(new String[]{android.Manifest.permission.CAMERA},41);return;
+        }
         try{CameraManager cm=(CameraManager)getSystemService(CAMERA_SERVICE);String[] ids=cm.getCameraIdList();
             if(ids.length==0)throw new Exception();torch=!torch;cm.setTorchMode(ids[0],torch);
             Toast.makeText(this,torch?"Flashlight on":"Flashlight off",Toast.LENGTH_SHORT).show();
         }catch(Exception e){Toast.makeText(this,"Flashlight unavailable",Toast.LENGTH_SHORT).show();}
+    }
+    @Override public void onRequestPermissionsResult(int requestCode,String[] permissions,int[] grantResults){
+        super.onRequestPermissionsResult(requestCode,permissions,grantResults);
+        if(requestCode==41 && grantResults.length>0 && grantResults[0]==PackageManager.PERMISSION_GRANTED)toggleTorch();
+        else if(requestCode==41)Toast.makeText(this,"Camera permission is needed for flashlight",Toast.LENGTH_SHORT).show();
     }
     @Override public boolean dispatchTouchEvent(MotionEvent e){
         if(e.getAction()==MotionEvent.ACTION_DOWN){downX=e.getX();downY=e.getY();}
