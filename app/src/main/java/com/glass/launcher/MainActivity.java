@@ -65,8 +65,13 @@ public class MainActivity extends Activity {
         homeLayer=new FrameLayout(this);
         home=vertical();home.setPadding(dp(20),dp(8),dp(20),dp(12));
         LinearLayout top=horizontal();
-        TextView brand=label("GLASS  •  COLOR",11,0xFF778BA2);brand.setGravity(Gravity.LEFT|Gravity.CENTER_VERTICAL);
-        brand.setLetterSpacing(.15f);top.addView(brand,new LinearLayout.LayoutParams(0,dp(30),1));
+        ImageView logo=new ImageView(this);logo.setImageResource(R.drawable.ic_glass_launcher);
+        logo.setScaleType(ImageView.ScaleType.FIT_CENTER);
+        top.addView(logo,new LinearLayout.LayoutParams(dp(29),dp(29)));
+        TextView brand=label("GLASSLAUNCHER",11,0xFF526D88);brand.setGravity(Gravity.LEFT|Gravity.CENTER_VERTICAL);
+        brand.setTypeface(Typeface.create("sans-serif-medium",Typeface.NORMAL));brand.setLetterSpacing(.13f);
+        LinearLayout.LayoutParams brandLp=new LinearLayout.LayoutParams(0,dp(30),1);
+        brandLp.leftMargin=dp(8);top.addView(brand,brandLp);
         TextView battery=label("◉  --%",12,0xFF73869B);top.addView(battery,new LinearLayout.LayoutParams(-2,dp(30)));
         Intent bat=registerReceiver(null,new IntentFilter(Intent.ACTION_BATTERY_CHANGED));
         if(bat!=null){int lv=bat.getIntExtra("level",0),sc=bat.getIntExtra("scale",100);battery.setText("◉  "+(lv*100/Math.max(sc,1))+"%");}
