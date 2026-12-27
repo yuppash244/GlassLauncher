@@ -1,295 +1,676 @@
 package com.glass.launcher;
 
-import android.app.*;
-import android.content.*;
+import android.Manifest;
+import android.app.Activity;
+import android.app.ActivityOptions;
+import android.app.AlertDialog;
+import android.content.Context;
+import android.content.Intent;
+import android.content.pm.PackageManager;
 import android.content.pm.ResolveInfo;
-import android.graphics.*;
-import android.graphics.drawable.*;
-import android.hardware.camera2.CameraManager;
+import android.content.res.ColorStateList;
+import android.graphics.Canvas;
+import android.graphics.Color;
+import android.graphics.Paint;
+import android.graphics.Path;
+import android.graphics.RadialGradient;
+import android.graphics.Shader;
+import android.graphics.Typeface;
+import android.graphics.drawable.Drawable;
+import android.graphics.drawable.GradientDrawable;
+import android.graphics.drawable.RippleDrawable;
 import android.media.AudioManager;
 import android.net.Uri;
-import android.os.*;
+import android.os.BatteryManager;
+import android.os.Build;
+import android.os.Bundle;
 import android.provider.Settings;
-import android.text.*;
-import android.view.*;
-import android.view.animation.*;
-import android.widget.*;
-import java.util.*;
+import android.hardware.camera2.CameraManager;
+import android.text.Editable;
+import android.text.TextWatcher;
+import android.view.Gravity;
+import android.view.KeyEvent;
+import android.view.MotionEvent;
+import android.view.View;
+import android.view.ViewGroup;
+import android.view.Window;
+import android.view.WindowManager;
+import android.view.animation.DecelerateInterpolator;
+import android.view.animation.OvershootInterpolator;
+import android.widget.BaseAdapter;
+import android.widget.EditText;
+import android.widget.FrameLayout;
+import android.widget.GridView;
+import android.widget.ImageView;
+import android.widget.LinearLayout;
+import android.widget.ScrollView;
+import android.widget.SeekBar;
+import android.widget.TextClock;
+import android.widget.TextView;
+import android.widget.Toast;
+
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.HashSet;
+import java.util.List;
+import java.util.Set;
 
 public class MainActivity extends Activity {
-  static class App { String name, pkg, cls; Drawable icon; }
-  final List<App> all = new ArrayList<>(), shown = new ArrayList<>();
-  LinearLayout dock, panel, home;
-  EditText search;
-  TextView battery;
-  BaseAdapter adapter;
-  boolean torch;
+    private static final int REQUEST_CAMERA = 701;
+    private static final int DOCK_LIMIT = 4;
 
-  int dp(int v) { return Math.round(v * getResources().getDisplayMetrics().density); }
-
-  // Glass: translucent gradient plus a bright edge. No live blur, so it stays cheap.
-  Drawable glass(int radius, int alpha) {
-    GradientDrawable g = new GradientDrawable(GradientDrawable.Orientation.TL_BR,
-        new int[]{Color.argb(alpha + 30, 255, 255, 255), Color.argb(alpha, 190, 220, 255)});
-    g.setCornerRadius(dp(radius));
-    g.setStroke(dp(1), 0x66FFFFFF);
-    return g;
-  }
-
-  TextView text(String s, int size) {
-    TextView t = new TextView(this);
-    t.setText(s); t.setTextSize(size); t.setTextColor(Color.WHITE); t.setGravity(Gravity.CENTER);
-    return t;
-  }
-
-  LinearLayout column() {
-    LinearLayout l = new LinearLayout(this);
-    l.setOrientation(LinearLayout.VERTICAL);
-    return l;
-  }
-
-  void bounce(View v) {
-    v.setOnTouchListener((x, e) -> {
-      int a = e.getAction();
-      if (a == MotionEvent.ACTION_DOWN) x.animate().scaleX(.9f).scaleY(.9f).setDuration(90).start();
-      if (a == MotionEvent.ACTION_UP || a == MotionEvent.ACTION_CANCEL)
-        x.animate().scaleX(1).scaleY(1).setDuration(260).setInterpolator(new OvershootInterpolator(3)).start();
-      return false;
-    });
-  }
-
-  @Override public void onCreate(Bundle b) {
-    super.onCreate(b);
-    FrameLayout root = new FrameLayout(this);
-    root.setBackground(new GradientDrawable(GradientDrawable.Orientation.TR_BL,
-        new int[]{0xFF123C69, 0xFF5B4B8A, 0xFF0E7C7B}));
-
-    home = column();
-    home.setPadding(dp(12), dp(12), dp(12), dp(12));
-
-    LinearLayout header = column();
-    TextClock clock = new TextClock(this);
-    clock.setTextSize(64); clock.setTextColor(Color.WHITE); clock.setGravity(Gravity.CENTER);
-    clock.setTypeface(Typeface.create("sans-serif-light", Typeface.NORMAL));
-    TextClock date = new TextClock(this);
-    date.setFormat12Hour("EEEE, d MMMM"); date.setFormat24Hour("EEEE, d MMMM");
-    date.setTextColor(Color.WHITE); date.setGravity(Gravity.CENTER);
-    battery = text("", 13);
-    header.addView(clock); header.addView(date); header.addView(battery);
-    header.addView(text("Swipe down here for controls", 11));
-    final float[] y = new float[1];
-    header.setOnTouchListener((v, e) -> {
-      if (e.getAction() == MotionEvent.ACTION_DOWN) y[0] = e.getY();
-      if (e.getAction() == MotionEvent.ACTION_UP && e.getY() - y[0] > dp(40)) showPanel(true);
-      return true;
-    });
-    home.addView(header);
-
-    search = new EditText(this);
-    search.setHint("Search apps"); search.setSingleLine(true);
-    search.setTextColor(Color.WHITE); search.setHintTextColor(0xCCFFFFFF);
-    search.setBackground(glass(24, 40)); search.setPadding(dp(18), dp(10), dp(18), dp(10));
-    search.addTextChangedListener(new TextWatcher() {
-      public void beforeTextChanged(CharSequence s, int a, int c, int d) {}
-      public void onTextChanged(CharSequence s, int a, int c, int d) { filter(); }
-      public void afterTextChanged(Editable s) {}
-    });
-    home.addView(search);
-
-    GridView grid = new GridView(this);
-    grid.setNumColumns(4); grid.setVerticalSpacing(dp(16));
-    grid.setVerticalScrollBarEnabled(false); grid.setPadding(0, dp(16), 0, dp(8));
-    adapter = new BaseAdapter() {
-      public int getCount() { return shown.size(); }
-      public Object getItem(int i) { return shown.get(i); }
-      public long getItemId(int i) { return i; }
-      public View getView(int i, View old, ViewGroup p) {
-        TextView t = old != null ? (TextView) old : text("", 12);
-        App a = shown.get(i);
-        a.icon.setBounds(0, 0, dp(54), dp(54));
-        t.setCompoundDrawables(null, a.icon, null, null);
-        t.setText(a.name); t.setMaxLines(1); t.setEllipsize(TextUtils.TruncateAt.END);
-        return t;
-      }
-    };
-    grid.setAdapter(adapter);
-    grid.setOnItemClickListener((p, v, i, id) -> open(shown.get(i), v));
-    grid.setOnItemLongClickListener((p, v, i, id) -> { menu(shown.get(i)); return true; });
-    home.addView(grid, new LinearLayout.LayoutParams(-1, 0, 1));
-
-    dock = new LinearLayout(this);
-    dock.setBackground(glass(32, 45)); dock.setPadding(dp(8), dp(12), dp(8), dp(12));
-    home.addView(dock, new LinearLayout.LayoutParams(-1, dp(82)));
-    root.addView(home);
-
-    panel = column();
-    panel.setBackground(glass(32, 70)); panel.setPadding(dp(18), dp(18), dp(18), dp(18));
-    // Solid tint underneath keeps the controls readable over the icons.
-    LinearLayout shade = column();
-    shade.setBackgroundColor(0xE6101C33);
-    GridLayout tiles = new GridLayout(this);
-    tiles.setColumnCount(2);
-    panel.addView(tiles);
-    tile(tiles, "\uD83D\uDD26\nTorch", () -> {
-      try {
-        CameraManager c = (CameraManager) getSystemService(CAMERA_SERVICE);
-        c.setTorchMode(c.getCameraIdList()[0], torch = !torch);
-      } catch (Exception e) { Toast.makeText(this, "Torch unavailable", Toast.LENGTH_SHORT).show(); }
-    });
-    tile(tiles, "\uD83D\uDCF6\nWi-Fi", () -> go(new Intent(Settings.ACTION_WIFI_SETTINGS)));
-    tile(tiles, "\uD83C\uDFA7\nBluetooth", () -> go(new Intent(Settings.ACTION_BLUETOOTH_SETTINGS)));
-    tile(tiles, "\u2600\uFE0F\nBrightness", () -> go(new Intent(Settings.ACTION_DISPLAY_SETTINGS)));
-    tile(tiles, "\u23EE\nPrevious", () -> media(KeyEvent.KEYCODE_MEDIA_PREVIOUS));
-    tile(tiles, "\u23EF\nPlay / pause", () -> media(KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE));
-    tile(tiles, "\u23ED\nNext", () -> media(KeyEvent.KEYCODE_MEDIA_NEXT));
-    tile(tiles, "\u2715\nClose", () -> showPanel(false));
-    AudioManager am = (AudioManager) getSystemService(AUDIO_SERVICE);
-    panel.addView(text("Media volume", 13));
-    SeekBar vol = new SeekBar(this);
-    vol.setMax(am.getStreamMaxVolume(AudioManager.STREAM_MUSIC));
-    vol.setProgress(am.getStreamVolume(AudioManager.STREAM_MUSIC));
-    vol.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
-      public void onProgressChanged(SeekBar s, int p, boolean user) {
-        if (user) am.setStreamVolume(AudioManager.STREAM_MUSIC, p, 0);
-      }
-      public void onStartTrackingTouch(SeekBar s) {}
-      public void onStopTrackingTouch(SeekBar s) {}
-    });
-    vol.setMinimumHeight(dp(56)); vol.setScaleY(1.6f);
-    panel.addView(vol, new LinearLayout.LayoutParams(-1, dp(56)));
-    FrameLayout overlay = new FrameLayout(this);
-    shade.addView(panel);
-    overlay.addView(shade, new FrameLayout.LayoutParams(-1, -2));
-    overlay.setVisibility(View.GONE);
-    overlay.setOnClickListener(v -> showPanel(false));
-    root.addView(overlay);
-    setContentView(root);
-  }
-
-  void tile(GridLayout grid, String label, Runnable r) {
-    TextView t = text(label, 15);
-    t.setBackground(glass(28, 40));
-    t.setOnClickListener(v -> r.run()); bounce(t);
-    GridLayout.LayoutParams lp = new GridLayout.LayoutParams();
-    lp.width = (getResources().getDisplayMetrics().widthPixels - dp(68)) / 2;
-    lp.height = dp(78);
-    lp.setMargins(dp(4), dp(4), dp(4), dp(4));
-    grid.addView(t, lp);
-  }
-
-  void media(int key) {
-    AudioManager am = (AudioManager) getSystemService(AUDIO_SERVICE);
-    am.dispatchMediaKeyEvent(new KeyEvent(KeyEvent.ACTION_DOWN, key));
-    am.dispatchMediaKeyEvent(new KeyEvent(KeyEvent.ACTION_UP, key));
-  }
-
-  void showPanel(boolean show) {
-    View overlay = (View) panel.getParent().getParent();
-    if (show) {
-      overlay.setVisibility(View.VISIBLE); overlay.setAlpha(0); overlay.setTranslationY(-dp(80));
-      overlay.animate().alpha(1).translationY(0).setDuration(280)
-          .setInterpolator(new DecelerateInterpolator(2)).withEndAction(null).start();
-    } else {
-      overlay.animate().alpha(0).translationY(-dp(80)).setDuration(200)
-          .withEndAction(() -> overlay.setVisibility(View.GONE)).start();
+    static class AppEntry {
+        String name;
+        String packageName;
+        String activityName;
+        Drawable icon;
     }
-  }
 
-  void go(Intent i) {
-    try { startActivity(i); }
-    catch (Exception e) { Toast.makeText(this, "Can't open this on your phone", Toast.LENGTH_SHORT).show(); }
-  }
+    private final List<AppEntry> allApps = new ArrayList<>();
+    private final List<AppEntry> visibleApps = new ArrayList<>();
 
-  void open(App a, View v) {
-    Intent i = new Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
-        .setClassName(a.pkg, a.cls).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
-    try {
-      startActivity(i, ActivityOptions.makeScaleUpAnimation(v, 0, 0, v.getWidth(), v.getHeight()).toBundle());
-    } catch (Exception e) { load(); }
-  }
+    private FrameLayout root;
+    private LinearLayout dock;
+    private LinearLayout controlPanel;
+    private FrameLayout controlOverlay;
+    private EditText search;
+    private TextView batteryLabel;
+    private BaseAdapter appAdapter;
+    private boolean torchOn = false;
+    private float downY;
 
-  Set<String> pinned() {
-    return new HashSet<>(getPreferences(0).getStringSet("dock", new HashSet<>()));
-  }
+    private int dp(float value) {
+        return Math.round(value * getResources().getDisplayMetrics().density);
+    }
 
-  void menu(App a) {
-    Set<String> p = pinned();
-    String[] items = {p.contains(a.pkg) ? "Remove from dock" : "Add to dock", "App info", "Uninstall"};
-    new AlertDialog.Builder(this).setTitle(a.name).setItems(items, (d, w) -> {
-      Uri u = Uri.parse("package:" + a.pkg);
-      if (w == 1) go(new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, u));
-      else if (w == 2) go(new Intent(Intent.ACTION_DELETE, u));
-      else {
-        if (!p.remove(a.pkg)) {
-          if (p.size() >= 4) { Toast.makeText(this, "Dock is full (4 apps)", Toast.LENGTH_SHORT).show(); return; }
-          p.add(a.pkg);
+    @Override
+    public void onCreate(Bundle state) {
+        super.onCreate(state);
+        configureSystemBars();
+        buildInterface();
+        loadApps();
+        updateBattery();
+    }
+
+    private void configureSystemBars() {
+        Window window = getWindow();
+        window.setStatusBarColor(Color.rgb(10, 14, 35));
+        window.setNavigationBarColor(Color.rgb(10, 14, 35));
+        window.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE);
+        if (Build.VERSION.SDK_INT >= 29) {
+            window.setNavigationBarContrastEnforced(false);
+            window.setStatusBarContrastEnforced(false);
         }
-        getPreferences(0).edit().putStringSet("dock", p).apply();
-        fillDock();
-      }
-    }).show();
-  }
-
-  void fillDock() {
-    dock.removeAllViews();
-    Set<String> p = pinned();
-    for (App a : all) {
-      if (!p.contains(a.pkg)) continue;
-      ImageView v = new ImageView(this);
-      v.setImageDrawable(a.icon);
-      v.setOnClickListener(x -> open(a, x));
-      v.setOnLongClickListener(x -> { menu(a); return true; });
-      bounce(v);
-      dock.addView(v, new LinearLayout.LayoutParams(0, -1, 1));
     }
-    if (dock.getChildCount() == 0)
-      dock.addView(text("Hold an app to add it here", 13), new LinearLayout.LayoutParams(-1, -1));
-  }
 
-  // Draws each icon once into a small rounded bitmap so scrolling stays smooth.
-  Drawable rounded(Drawable d) {
-    int s = dp(54);
-    Bitmap b = Bitmap.createBitmap(s, s, Bitmap.Config.ARGB_8888);
-    Canvas c = new Canvas(b);
-    Path path = new Path();
-    path.addRoundRect(0, 0, s, s, s * .24f, s * .24f, Path.Direction.CW);
-    c.clipPath(path);
-    d.setBounds(0, 0, s, s); d.draw(c);
-    return new BitmapDrawable(getResources(), b);
-  }
+    private void buildInterface() {
+        root = new FrameLayout(this);
+        GradientDrawable wallpaper = new GradientDrawable(
+                GradientDrawable.Orientation.TL_BR,
+                new int[] {
+                        Color.rgb(9, 18, 48),
+                        Color.rgb(28, 39, 87),
+                        Color.rgb(66, 43, 105),
+                        Color.rgb(13, 83, 105)
+                });
+        root.setBackground(wallpaper);
 
-  void load() {
-    new Thread(() -> {
-      List<App> found = new ArrayList<>();
-      Intent q = new Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER);
-      for (ResolveInfo r : getPackageManager().queryIntentActivities(q, 0)) {
-        if (r.activityInfo.packageName.equals(getPackageName())) continue;
-        App a = new App();
-        a.name = r.loadLabel(getPackageManager()).toString();
-        a.pkg = r.activityInfo.packageName; a.cls = r.activityInfo.name;
-        a.icon = rounded(r.loadIcon(getPackageManager()));
-        found.add(a);
-      }
-      found.sort((x, z) -> x.name.compareToIgnoreCase(z.name));
-      runOnUiThread(() -> { all.clear(); all.addAll(found); filter(); fillDock(); });
-    }).start();
-  }
+        AmbientGlow glow = new AmbientGlow(this);
+        root.addView(glow, new FrameLayout.LayoutParams(-1, -1));
 
-  void filter() {
-    String q = search.getText().toString().toLowerCase();
-    shown.clear();
-    for (App a : all) if (a.name.toLowerCase().contains(q)) shown.add(a);
-    adapter.notifyDataSetChanged();
-  }
+        LinearLayout home = new LinearLayout(this);
+        home.setOrientation(LinearLayout.VERTICAL);
+        home.setPadding(dp(18), dp(12), dp(18), dp(12));
+        root.addView(home, new FrameLayout.LayoutParams(-1, -1));
 
-  @Override protected void onResume() {
-    super.onResume();
-    load();
-    Intent i = registerReceiver(null, new IntentFilter(Intent.ACTION_BATTERY_CHANGED));
-    if (i != null) battery.setText("Battery " + i.getIntExtra("level", 0) * 100 / i.getIntExtra("scale", 100) + "%");
-  }
+        LinearLayout topRow = new LinearLayout(this);
+        topRow.setGravity(Gravity.CENTER_VERTICAL);
+        TextView brand = label("GLASS  /  LAUNCHER", 11, 0xFFD9E8FF, Typeface.BOLD);
+        brand.setLetterSpacing(0.12f);
+        topRow.addView(brand, new LinearLayout.LayoutParams(0, dp(34), 1));
+        batteryLabel = pill("BATTERY  --%");
+        topRow.addView(batteryLabel);
+        home.addView(topRow);
 
-  @Override protected void onNewIntent(Intent i) { super.onNewIntent(i); search.setText(""); showPanel(false); }
+        LinearLayout clockCard = vertical();
+        clockCard.setPadding(dp(20), dp(15), dp(20), dp(17));
+        clockCard.setBackground(glass(30, 40));
+        clockCard.setElevation(dp(8));
 
-  @Override public void onBackPressed() { search.setText(""); showPanel(false); }
+        TextView greeting = label("GOOD TO SEE YOU", 10, 0xFFD5E1FF, Typeface.BOLD);
+        greeting.setLetterSpacing(0.16f);
+        greeting.setGravity(Gravity.CENTER);
+        clockCard.addView(greeting);
+
+        TextClock clock = new TextClock(this);
+        clock.setFormat12Hour("h:mm");
+        clock.setFormat24Hour("HH:mm");
+        clock.setTextColor(Color.WHITE);
+        clock.setTextSize(62);
+        clock.setGravity(Gravity.CENTER);
+        clock.setTypeface(Typeface.create("sans-serif-light", Typeface.NORMAL));
+        clockCard.addView(clock, new LinearLayout.LayoutParams(-1, dp(82)));
+
+        TextClock date = new TextClock(this);
+        date.setFormat12Hour("EEEE  ·  d MMMM");
+        date.setFormat24Hour("EEEE  ·  d MMMM");
+        date.setTextColor(0xFFE0E9FF);
+        date.setTextSize(13);
+        date.setGravity(Gravity.CENTER);
+        clockCard.addView(date);
+
+        clockCard.setOnTouchListener((view, event) -> {
+            if (event.getAction() == MotionEvent.ACTION_DOWN) {
+                downY = event.getRawY();
+                return true;
+            }
+            if (event.getAction() == MotionEvent.ACTION_UP) {
+                float distance = event.getRawY() - downY;
+                if (distance > dp(28)) showControlCenter();
+                view.performClick();
+                return true;
+            }
+            return true;
+        });
+        clockCard.setOnClickListener(v -> { });
+        LinearLayout.LayoutParams clockParams = new LinearLayout.LayoutParams(-1, dp(158));
+        clockParams.topMargin = dp(14);
+        home.addView(clockCard, clockParams);
+        enter(clockCard, 40);
+
+        search = new EditText(this);
+        search.setSingleLine(true);
+        search.setTextColor(Color.WHITE);
+        search.setHintTextColor(0xBFE8EEFF);
+        search.setHint("⌕   Search your apps");
+        search.setTextSize(15);
+        search.setPadding(dp(18), 0, dp(18), 0);
+        search.setBackground(glass(22, 32));
+        search.setCompoundDrawablePadding(dp(8));
+        search.addTextChangedListener(new TextWatcher() {
+            @Override public void beforeTextChanged(CharSequence s, int start, int count, int after) { }
+            @Override public void onTextChanged(CharSequence s, int start, int before, int count) { filterApps(); }
+            @Override public void afterTextChanged(Editable s) { }
+        });
+        LinearLayout.LayoutParams searchParams = new LinearLayout.LayoutParams(-1, dp(52));
+        searchParams.topMargin = dp(14);
+        home.addView(search, searchParams);
+        enter(search, 90);
+
+        LinearLayout section = new LinearLayout(this);
+        section.setGravity(Gravity.CENTER_VERTICAL);
+        TextView sectionTitle = label("YOUR APPS", 11, 0xFFE6EDFF, Typeface.BOLD);
+        sectionTitle.setLetterSpacing(0.14f);
+        section.addView(sectionTitle, new LinearLayout.LayoutParams(0, dp(36), 1));
+        TextView swipeHint = label("HOLD AN ICON  ·  MORE", 9, 0xAFCBD9FF, Typeface.NORMAL);
+        section.addView(swipeHint);
+        LinearLayout.LayoutParams sectionParams = new LinearLayout.LayoutParams(-1, dp(36));
+        sectionParams.topMargin = dp(7);
+        home.addView(section, sectionParams);
+
+        GridView appGrid = new GridView(this);
+        appGrid.setNumColumns(4);
+        appGrid.setHorizontalSpacing(dp(4));
+        appGrid.setVerticalSpacing(dp(12));
+        appGrid.setStretchMode(GridView.STRETCH_COLUMN_WIDTH);
+        appGrid.setSelector(android.R.color.transparent);
+        appGrid.setVerticalScrollBarEnabled(false);
+        appGrid.setClipToPadding(false);
+        appGrid.setPadding(0, dp(4), 0, dp(6));
+        appAdapter = new BaseAdapter() {
+            @Override public int getCount() { return visibleApps.size(); }
+            @Override public Object getItem(int position) { return visibleApps.get(position); }
+            @Override public long getItemId(int position) { return position; }
+
+            @Override public View getView(int position, View recycled, ViewGroup parent) {
+                LinearLayout cell;
+                if (recycled instanceof LinearLayout) {
+                    cell = (LinearLayout) recycled;
+                } else {
+                    cell = new LinearLayout(MainActivity.this);
+                    cell.setOrientation(LinearLayout.VERTICAL);
+                    cell.setGravity(Gravity.CENTER);
+                    cell.setPadding(dp(2), dp(5), dp(2), dp(5));
+                    ImageView icon = new ImageView(MainActivity.this);
+                    icon.setScaleType(ImageView.ScaleType.FIT_CENTER);
+                    cell.addView(icon, new LinearLayout.LayoutParams(dp(50), dp(50)));
+                    TextView name = label("", 10, Color.WHITE, Typeface.NORMAL);
+                    name.setGravity(Gravity.CENTER);
+                    name.setMaxLines(1);
+                    name.setEllipsize(android.text.TextUtils.TruncateAt.END);
+                    LinearLayout.LayoutParams nameParams = new LinearLayout.LayoutParams(-1, dp(22));
+                    nameParams.topMargin = dp(4);
+                    cell.addView(name, nameParams);
+                    cell.setBackground(ripple(glass(18, 10)));
+                }
+                AppEntry app = visibleApps.get(position);
+                ImageView icon = (ImageView) cell.getChildAt(0);
+                TextView name = (TextView) cell.getChildAt(1);
+                icon.setImageDrawable(app.icon);
+                name.setText(app.name);
+                cell.setOnClickListener(v -> launchApp(app, v));
+                cell.setOnLongClickListener(v -> { showAppMenu(app); return true; });
+                return cell;
+            }
+        };
+        appGrid.setAdapter(appAdapter);
+        home.addView(appGrid, new LinearLayout.LayoutParams(-1, 0, 1));
+
+        dock = new LinearLayout(this);
+        dock.setGravity(Gravity.CENTER);
+        dock.setPadding(dp(9), dp(10), dp(9), dp(10));
+        dock.setBackground(glass(28, 48));
+        dock.setElevation(dp(12));
+        LinearLayout.LayoutParams dockParams = new LinearLayout.LayoutParams(-1, dp(72));
+        dockParams.topMargin = dp(7);
+        home.addView(dock, dockParams);
+        enter(dock, 140);
+
+        buildControlCenter();
+        setContentView(root);
+        enter(home, 0);
+    }
+
+    private void buildControlCenter() {
+        controlOverlay = new FrameLayout(this);
+        controlOverlay.setVisibility(View.GONE);
+        View scrim = new View(this);
+        scrim.setBackgroundColor(0x99050A1A);
+        scrim.setOnClickListener(v -> hideControlCenter());
+        controlOverlay.addView(scrim, new FrameLayout.LayoutParams(-1, -1));
+
+        controlPanel = vertical();
+        controlPanel.setPadding(dp(20), dp(18), dp(20), dp(24));
+        controlPanel.setBackground(glass(34, 76));
+        controlPanel.setElevation(dp(20));
+
+        LinearLayout titleRow = new LinearLayout(this);
+        titleRow.setGravity(Gravity.CENTER_VERTICAL);
+        TextView title = label("CONTROL CENTER", 13, Color.WHITE, Typeface.BOLD);
+        title.setLetterSpacing(0.1f);
+        titleRow.addView(title, new LinearLayout.LayoutParams(0, dp(36), 1));
+        TextView close = label("CLOSE  ×", 11, 0xFFE6ECFF, Typeface.BOLD);
+        close.setPadding(dp(12), dp(8), dp(12), dp(8));
+        close.setBackground(ripple(glass(18, 42)));
+        close.setOnClickListener(v -> hideControlCenter());
+        titleRow.addView(close);
+        controlPanel.addView(titleRow);
+
+        TextView subtitle = label("Quick settings", 12, 0xBFD7E3FF, Typeface.NORMAL);
+        LinearLayout.LayoutParams subtitleParams = new LinearLayout.LayoutParams(-1, dp(25));
+        subtitleParams.bottomMargin = dp(9);
+        controlPanel.addView(subtitle, subtitleParams);
+
+        android.widget.GridLayout tiles = new android.widget.GridLayout(this);
+        tiles.setColumnCount(2);
+        controlPanel.addView(tiles);
+
+        addControlTile(tiles, "◉", "Flashlight", this::toggleTorch);
+        addControlTile(tiles, "⌁", "Wi-Fi settings", () -> openSettings(new Intent(Settings.ACTION_WIFI_SETTINGS)));
+        addControlTile(tiles, "ᛒ", "Bluetooth", () -> openSettings(new Intent(Settings.ACTION_BLUETOOTH_SETTINGS)));
+        addControlTile(tiles, "☼", "Display", () -> openSettings(new Intent(Settings.ACTION_DISPLAY_SETTINGS)));
+        addControlTile(tiles, "⚙", "System settings", () -> openSettings(new Intent(Settings.ACTION_SETTINGS)));
+        addControlTile(tiles, "Ⅱ", "Play / pause", () -> sendMediaKey(KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE));
+
+        TextView volumeTitle = label("MEDIA VOLUME", 10, 0xDDE8F5FF, Typeface.BOLD);
+        volumeTitle.setLetterSpacing(0.12f);
+        LinearLayout.LayoutParams volumeTitleParams = new LinearLayout.LayoutParams(-1, dp(28));
+        volumeTitleParams.topMargin = dp(11);
+        controlPanel.addView(volumeTitle, volumeTitleParams);
+        SeekBar volume = new SeekBar(this);
+        AudioManager audio = (AudioManager) getSystemService(AUDIO_SERVICE);
+        volume.setMax(audio.getStreamMaxVolume(AudioManager.STREAM_MUSIC));
+        volume.setProgress(audio.getStreamVolume(AudioManager.STREAM_MUSIC));
+        volume.setProgressTintList(ColorStateList.valueOf(0xFFB8D8FF));
+        volume.setThumbTintList(ColorStateList.valueOf(Color.WHITE));
+        volume.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
+            @Override public void onProgressChanged(SeekBar bar, int progress, boolean fromUser) {
+                if (fromUser) audio.setStreamVolume(AudioManager.STREAM_MUSIC, progress, 0);
+            }
+            @Override public void onStartTrackingTouch(SeekBar bar) { }
+            @Override public void onStopTrackingTouch(SeekBar bar) { }
+        });
+        controlPanel.addView(volume, new LinearLayout.LayoutParams(-1, dp(46)));
+
+        FrameLayout.LayoutParams panelParams = new FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM);
+        panelParams.setMargins(dp(10), dp(30), dp(10), dp(10));
+        controlOverlay.addView(controlPanel, panelParams);
+        root.addView(controlOverlay);
+        controlOverlay.setOnClickListener(v -> hideControlCenter());
+        controlPanel.setOnClickListener(v -> { });
+    }
+
+    private void addControlTile(android.widget.GridLayout grid, String symbol, String caption, Runnable action) {
+        LinearLayout tile = new LinearLayout(this);
+        tile.setOrientation(LinearLayout.HORIZONTAL);
+        tile.setGravity(Gravity.CENTER_VERTICAL);
+        tile.setPadding(dp(14), dp(10), dp(10), dp(10));
+        tile.setBackground(ripple(glass(20, 40)));
+        TextView glyph = label(symbol, 24, Color.WHITE, Typeface.NORMAL);
+        glyph.setGravity(Gravity.CENTER);
+        tile.addView(glyph, new LinearLayout.LayoutParams(dp(34), dp(42)));
+        TextView text = label(caption, 12, Color.WHITE, Typeface.NORMAL);
+        text.setPadding(dp(8), 0, 0, 0);
+        tile.addView(text, new LinearLayout.LayoutParams(0, -1, 1));
+        tile.setOnClickListener(v -> {
+            v.performHapticFeedback(android.view.HapticFeedbackConstants.VIRTUAL_KEY);
+            action.run();
+            press(tile);
+        });
+        android.widget.GridLayout.LayoutParams params = new android.widget.GridLayout.LayoutParams();
+        params.width = (getResources().getDisplayMetrics().widthPixels - dp(76)) / 2;
+        params.height = dp(60);
+        params.setMargins(dp(4), dp(4), dp(4), dp(4));
+        grid.addView(tile, params);
+    }
+
+    private void showControlCenter() {
+        if (controlOverlay.getVisibility() == View.VISIBLE) return;
+        controlOverlay.setVisibility(View.VISIBLE);
+        controlOverlay.setAlpha(0f);
+        controlPanel.setTranslationY(dp(420));
+        controlOverlay.animate().alpha(1f).setDuration(180).start();
+        controlPanel.animate().translationY(0).setDuration(360)
+                .setInterpolator(new DecelerateInterpolator(1.6f)).start();
+    }
+
+    private void hideControlCenter() {
+        if (controlOverlay == null || controlOverlay.getVisibility() != View.VISIBLE) return;
+        controlOverlay.animate().alpha(0f).setDuration(160).start();
+        controlPanel.animate().translationY(dp(420)).setDuration(220)
+                .setInterpolator(new DecelerateInterpolator())
+                .withEndAction(() -> {
+                    controlOverlay.setVisibility(View.GONE);
+                    controlPanel.setTranslationY(0);
+                }).start();
+    }
+
+    private void toggleTorch() {
+        if (Build.VERSION.SDK_INT < 23) {
+            Toast.makeText(this, "Flashlight is not supported", Toast.LENGTH_SHORT).show();
+            return;
+        }
+        if (checkSelfPermission(Manifest.permission.CAMERA) != PackageManager.PERMISSION_GRANTED) {
+            requestPermissions(new String[]{Manifest.permission.CAMERA}, REQUEST_CAMERA);
+            return;
+        }
+        setTorch(!torchOn);
+    }
+
+    private void setTorch(boolean enabled) {
+        try {
+            CameraManager manager = (CameraManager) getSystemService(CAMERA_SERVICE);
+            String[] cameras = manager.getCameraIdList();
+            if (cameras.length == 0) throw new IllegalStateException("No camera");
+            manager.setTorchMode(cameras[0], enabled);
+            torchOn = enabled;
+            Toast.makeText(this, enabled ? "Flashlight on" : "Flashlight off", Toast.LENGTH_SHORT).show();
+        } catch (Exception error) {
+            Toast.makeText(this, "Flashlight unavailable on this device", Toast.LENGTH_SHORT).show();
+        }
+    }
+
+    @Override
+    public void onRequestPermissionsResult(int requestCode, String[] permissions, int[] results) {
+        super.onRequestPermissionsResult(requestCode, permissions, results);
+        if (requestCode == REQUEST_CAMERA && results.length > 0
+                && results[0] == PackageManager.PERMISSION_GRANTED) {
+            setTorch(true);
+        } else if (requestCode == REQUEST_CAMERA) {
+            Toast.makeText(this, "Camera permission is needed for the flashlight", Toast.LENGTH_SHORT).show();
+        }
+    }
+
+    private void sendMediaKey(int keyCode) {
+        AudioManager audio = (AudioManager) getSystemService(AUDIO_SERVICE);
+        audio.dispatchMediaKeyEvent(new KeyEvent(KeyEvent.ACTION_DOWN, keyCode));
+        audio.dispatchMediaKeyEvent(new KeyEvent(KeyEvent.ACTION_UP, keyCode));
+    }
+
+    private void openSettings(Intent intent) {
+        try {
+            startActivity(intent);
+        } catch (Exception error) {
+            Toast.makeText(this, "This setting is unavailable", Toast.LENGTH_SHORT).show();
+        }
+    }
+
+    private void loadApps() {
+        new Thread(() -> {
+            List<AppEntry> discovered = new ArrayList<>();
+            Intent query = new Intent(Intent.ACTION_MAIN);
+            query.addCategory(Intent.CATEGORY_LAUNCHER);
+            PackageManager manager = getPackageManager();
+
+            for (ResolveInfo info : manager.queryIntentActivities(query, 0)) {
+                if (info.activityInfo == null || info.activityInfo.packageName.equals(getPackageName())) continue;
+                AppEntry app = new AppEntry();
+                app.name = info.loadLabel(manager).toString();
+                app.packageName = info.activityInfo.packageName;
+                app.activityName = info.activityInfo.name;
+                app.icon = info.loadIcon(manager);
+                discovered.add(app);
+            }
+
+            Collections.sort(discovered, (left, right) -> left.name.compareToIgnoreCase(right.name));
+            runOnUiThread(() -> {
+                allApps.clear();
+                allApps.addAll(discovered);
+                filterApps();
+                refreshDock();
+            });
+        }).start();
+    }
+
+    private void filterApps() {
+        if (search == null || appAdapter == null) return;
+        String query = search.getText().toString().trim().toLowerCase();
+        visibleApps.clear();
+        for (AppEntry app : allApps) {
+            if (app.name.toLowerCase().contains(query)) visibleApps.add(app);
+        }
+        appAdapter.notifyDataSetChanged();
+    }
+
+    private void launchApp(AppEntry app, View source) {
+        try {
+            Intent launch = new Intent(Intent.ACTION_MAIN);
+            launch.addCategory(Intent.CATEGORY_LAUNCHER);
+            launch.setClassName(app.packageName, app.activityName);
+            launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+            if (Build.VERSION.SDK_INT >= 16) {
+                ActivityOptions options = ActivityOptions.makeScaleUpAnimation(
+                        source, 0, 0, source.getWidth(), source.getHeight());
+                startActivity(launch, options.toBundle());
+            } else {
+                startActivity(launch);
+            }
+            source.performHapticFeedback(android.view.HapticFeedbackConstants.VIRTUAL_KEY);
+        } catch (Exception error) {
+            Toast.makeText(this, "Unable to open " + app.name, Toast.LENGTH_SHORT).show();
+            loadApps();
+        }
+    }
+
+    private Set<String> pinnedPackages() {
+        return new HashSet<>(getPreferences(MODE_PRIVATE)
+                .getStringSet("dock_packages", new HashSet<>()));
+    }
+
+    private void showAppMenu(AppEntry app) {
+        Set<String> pinned = pinnedPackages();
+        String dockAction = pinned.contains(app.packageName) ? "Remove from dock" : "Add to dock";
+        String[] actions = {dockAction, "App info", "Uninstall"};
+        new AlertDialog.Builder(this)
+                .setTitle(app.name)
+                .setItems(actions, (dialog, which) -> {
+                    Uri packageUri = Uri.parse("package:" + app.packageName);
+                    if (which == 1) {
+                        openSettings(new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, packageUri));
+                    } else if (which == 2) {
+                        try {
+                            startActivity(new Intent(Intent.ACTION_DELETE, packageUri));
+                        } catch (Exception error) {
+                            Toast.makeText(this, "Uninstall is unavailable", Toast.LENGTH_SHORT).show();
+                        }
+                    } else {
+                        if (!pinned.remove(app.packageName)) {
+                            if (pinned.size() >= DOCK_LIMIT) {
+                                Toast.makeText(this, "Dock is full — remove an app first", Toast.LENGTH_SHORT).show();
+                                return;
+                            }
+                            pinned.add(app.packageName);
+                        }
+                        getPreferences(MODE_PRIVATE).edit()
+                                .putStringSet("dock_packages", pinned).apply();
+                        refreshDock();
+                    }
+                }).show();
+    }
+
+    private void refreshDock() {
+        if (dock == null) return;
+        dock.removeAllViews();
+        Set<String> pinned = pinnedPackages();
+
+        for (AppEntry app : allApps) {
+            if (!pinned.contains(app.packageName)) continue;
+            FrameLayout holder = new FrameLayout(this);
+            ImageView icon = new ImageView(this);
+            icon.setImageDrawable(app.icon);
+            icon.setScaleType(ImageView.ScaleType.FIT_CENTER);
+            FrameLayout.LayoutParams iconParams = new FrameLayout.LayoutParams(dp(42), dp(42), Gravity.CENTER);
+            holder.addView(icon, iconParams);
+            holder.setOnClickListener(v -> launchApp(app, holder));
+            holder.setOnLongClickListener(v -> { showAppMenu(app); return true; });
+            dock.addView(holder, new LinearLayout.LayoutParams(0, -1, 1));
+        }
+
+        if (dock.getChildCount() == 0) {
+            TextView hint = label("HOLD AN APP ICON TO PIN IT HERE", 10, 0xDDE9FFFF, Typeface.NORMAL);
+            hint.setGravity(Gravity.CENTER);
+            dock.addView(hint, new LinearLayout.LayoutParams(-1, -1));
+        }
+    }
+
+    private void updateBattery() {
+        Intent battery = registerReceiver(null, new android.content.IntentFilter(Intent.ACTION_BATTERY_CHANGED));
+        if (battery == null || batteryLabel == null) return;
+        int level = battery.getIntExtra(BatteryManager.EXTRA_LEVEL, 0);
+        int scale = battery.getIntExtra(BatteryManager.EXTRA_SCALE, 100);
+        int percent = scale > 0 ? Math.round(level * 100f / scale) : 0;
+        batteryLabel.setText("◉  " + percent + "%");
+    }
+
+    private LinearLayout vertical() {
+        LinearLayout layout = new LinearLayout(this);
+        layout.setOrientation(LinearLayout.VERTICAL);
+        return layout;
+    }
+
+    private TextView label(String value, int size, int color, int style) {
+        TextView view = new TextView(this);
+        view.setText(value);
+        view.setTextSize(size);
+        view.setTextColor(color);
+        view.setTypeface(Typeface.create("sans-serif", style));
+        return view;
+    }
+
+    private TextView pill(String value) {
+        TextView view = label(value, 10, Color.WHITE, Typeface.BOLD);
+        view.setPadding(dp(12), dp(7), dp(12), dp(7));
+        view.setBackground(ripple(glass(18, 55)));
+        return view;
+    }
+
+    private Drawable glass(int radius, int opacity) {
+        GradientDrawable body = new GradientDrawable(
+                GradientDrawable.Orientation.TL_BR,
+                new int[] {
+                        Color.argb(Math.min(255, opacity + 34), 255, 255, 255),
+                        Color.argb(opacity, 177, 205, 255),
+                        Color.argb(Math.max(12, opacity - 10), 117, 145, 215)
+                });
+        body.setCornerRadius(dp(radius));
+        body.setStroke(dp(1), 0x88FFFFFF);
+        return body;
+    }
+
+    private Drawable ripple(Drawable background) {
+        return new RippleDrawable(
+                ColorStateList.valueOf(0x44FFFFFF), background, null);
+    }
+
+    private void enter(View view, long delay) {
+        view.setAlpha(0f);
+        view.setTranslationY(dp(16));
+        view.animate().alpha(1f).translationY(0f).setStartDelay(delay)
+                .setDuration(480).setInterpolator(new DecelerateInterpolator(1.5f)).start();
+    }
+
+    private void press(View view) {
+        view.animate().scaleX(0.96f).scaleY(0.96f).setDuration(80).withEndAction(() ->
+                view.animate().scaleX(1f).scaleY(1f).setDuration(230)
+                        .setInterpolator(new OvershootInterpolator(2.1f)).start()).start();
+    }
+
+    @Override protected void onResume() {
+        super.onResume();
+        loadApps();
+        updateBattery();
+    }
+
+    @Override protected void onNewIntent(Intent intent) {
+        super.onNewIntent(intent);
+        setIntent(intent);
+        if (search != null) search.setText("");
+        hideControlCenter();
+        updateBattery();
+    }
+
+    @Override public void onBackPressed() {
+        if (controlOverlay != null && controlOverlay.getVisibility() == View.VISIBLE) {
+            hideControlCenter();
+        } else if (search != null && search.length() > 0) {
+            search.setText("");
+        } else {
+            super.onBackPressed();
+        }
+    }
+
+    private final class AmbientGlow extends View {
+        private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private float phase = 0f;
+
+        AmbientGlow(Context context) {
+            super(context);
+            setLayerType(View.LAYER_TYPE_SOFTWARE, null);
+            android.animation.ValueAnimator animator = android.animation.ValueAnimator.ofFloat(0f, 1f);
+            animator.setDuration(14000);
+            animator.setRepeatCount(android.animation.ValueAnimator.INFINITE);
+            animator.setRepeatMode(android.animation.ValueAnimator.REVERSE);
+            animator.addUpdateListener(value -> {
+                phase = (float) value.getAnimatedValue();
+                invalidate();
+            });
+            animator.start();
+        }
+
+        @Override protected void onDraw(Canvas canvas) {
+            super.onDraw(canvas);
+            float w = getWidth();
+            float h = getHeight();
+            drawGlow(canvas, w * (0.16f + phase * 0.12f), h * 0.17f, Math.min(w, h) * 0.45f, 0x6657B9FF);
+            drawGlow(canvas, w * (0.88f - phase * 0.16f), h * 0.62f, Math.min(w, h) * 0.55f, 0x665D70FF);
+            drawGlow(canvas, w * 0.42f, h * (0.92f - phase * 0.12f), Math.min(w, h) * 0.42f, 0x5542D6C8);
+        }
+
+        private void drawGlow(Canvas canvas, float x, float y, float radius, int color) {
+            paint.setShader(new RadialGradient(x, y, radius,
+                    new int[]{color, color & 0x00FFFFFF}, null, Shader.TileMode.CLAMP));
+            canvas.drawCircle(x, y, radius, paint);
+            paint.setShader(null);
+        }
+    }
 }
