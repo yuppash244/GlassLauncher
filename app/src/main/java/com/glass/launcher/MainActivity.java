@@ -48,7 +48,7 @@ public class MainActivity extends Activity {
     private static final int INK = Color.rgb(30, 47, 67);
     private static final int MUTED = Color.rgb(119, 137, 158);
     private final AppRepository repository = new AppRepository();
-    private final LauncherPrefs prefs = new LauncherPrefs(this);
+    private LauncherPrefs prefs;
     private final ArrayList<AppEntry> apps = new ArrayList<>();
     private final ArrayList<AppEntry> visibleApps = new ArrayList<>();
     private FrameLayout root;
@@ -65,6 +65,9 @@ public class MainActivity extends Activity {
 
     @Override public void onCreate(Bundle state) {
         super.onCreate(state);
+        // Activity context is attached only after super.onCreate; do not create
+        // SharedPreferences from an Activity field initializer.
+        prefs = new LauncherPrefs(this);
         getWindow().setStatusBarColor(Color.rgb(238, 244, 252));
         getWindow().setNavigationBarColor(Color.rgb(244, 247, 251));
         getWindow().getDecorView().setSystemUiVisibility(
