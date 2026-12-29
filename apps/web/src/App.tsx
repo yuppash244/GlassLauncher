@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState, type CSSProperties } from "react";
 import { isTauri } from "@tauri-apps/api/core";
 import { getNativeAppInfo, type RustcordAppInfo } from "./native";
 import { beginDiscordLogin, finishDiscordLogin, getDiscordSession, type DiscordProfile } from "./discord";
+import { DiscordGuilds } from "./DiscordGuilds";
 import { Activity, Bell, MessageCircle, ChevronDown, Compass, Hash, Headphones, Home, Image, Mic, MoreHorizontal, Plus, Search, Send, Settings, Shield, Smile, Sparkles, Users, Video, Volume2, X } from "lucide-react";
 
 type Message={id:number;channel:string;name:string;time:string;text:string;avatar:string;color:string;mine?:boolean};
@@ -36,6 +37,7 @@ export default function App(){
   <aside className={`channel-panel ${mobilePanel==="channels"?"mobile-show":""}`}>
    <button className="community-head"><span>Rustcord Community</span><ChevronDown size={17}/></button>
    <div className="community-status"><span className="online-dot"/> 2,481 members <span>·</span> 186 online</div>
+   <DiscordGuilds connected={discordStatus==="connected"}/>
    <div className="channel-scroll">{channelList.map(group=><section className="channel-group" key={group.title}><div className="group-title">{group.title}<button><Plus size={14}/></button></div>{group.items.map(item=><button key={item} onClick={()=>{setChannel(item);setView("chat");setMobilePanel("chat")}} className={channel===item?"channel-row active":"channel-row"}>{group.title.startsWith("VOICE")?<Volume2 size={17}/>:<Hash size={17}/>}<span>{item}</span>{item==="general"&&<i/>}</button>)}</section>)}
     <section className="channel-group"><div className="group-title">DIRECT MESSAGES<button onClick={()=>setView("messages")}><Plus size={14}/></button></div>{["Miku","Itachi","Zenith"].map((n,i)=><button className="dm-row" key={n} onClick={()=>{setView("messages");setMobilePanel("chat")}}><span className={`dm-avatar dm-${i}`}>{n[0]}</span><span>{n}</span><i/></button>)}</section>
    </div>
