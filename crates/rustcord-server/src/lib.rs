@@ -621,6 +621,17 @@ async fn logout(State(state): State<ApiState>, headers: HeaderMap) -> Response {
     }
 }
 
+async fn list_channels(State(state): State<ApiState>, headers: HeaderMap) -> Response {
+    let (user, _) = match authenticate(&headers, state.repository.as_ref()) {
+        Ok(auth) => auth,
+        Err(response) => return response,
+    };
+    match state.repository.list_channels(&user.id) {
+        Ok(channels) => Json(channels).into_response(),
+        Err(store_error) => store_error_response(store_error),
+    }
+}
+
 async fn create_channel(
     State(state): State<ApiState>,
     headers: HeaderMap,
