@@ -47,7 +47,7 @@ export default function App(){
    if(next.length===0){next=[await platformCreateChannel("general")];}
    if(!active)return;
    setPlatformChannels(next);
-   setActivePlatformChannelId(current=>current&&next.some(item=>item.id===current)?current:next[0].id);
+   setActivePlatformChannelId(current=>current&&next.some(item=>item.id===current)?current:next[0].id);setChannel(current=>next.some(item=>item.name===current)?current:next[0].name);
   }).catch(error=>{if(active)setPlatformError(error instanceof Error?error.message:"Could not load Rustcord channels.");}).finally(()=>{if(active)setPlatformBusy(false);});
   return()=>{active=false;};
  },[platformUser]);
