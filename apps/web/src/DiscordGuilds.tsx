@@ -22,8 +22,11 @@ export function DiscordGuilds({connected}:Props){
     {status==="error"&&<p className="discord-guilds-note discord-guilds-error">{error}</p>}
     {status==="ready"&&guilds.length===0&&<p className="discord-guilds-note">No servers were returned for this account.</p>}
     {status==="ready"&&guilds.slice(0,8).map(guild=><div className="discord-guild-row" key={guild.id}>
-      <span className="discord-guild-avatar">{guild.icon?"":guild.name.slice(0,1).toUpperCase()}</span>
-      <span title={guild.name}>{guild.name}</span>
+      {guild.icon
+        ? <img className="discord-guild-avatar" src={`https://cdn.discordapp.com/icons/${guild.id}/${guild.icon}.webp?size=64`} alt="" loading="lazy" decoding="async"/>
+        : <span className="discord-guild-avatar">{guild.name.slice(0,1).toUpperCase()}</span>}
+      <span className="discord-guild-name" title={guild.name}>{guild.name}</span>
+      {guild.owner&&<span className="discord-guild-owner" title="Server owner">OWNER</span>}
     </div>)}
     {status==="ready"&&guilds.length>8&&<p className="discord-guilds-note">Showing 8 of {guilds.length} servers.</p>}
   </section>;
