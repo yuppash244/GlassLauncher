@@ -1,0 +1,3 @@
+[submodule "vendor/desktop-rustcord"]
+	path = vendor/desktop-rustcord
+	url = https://github.com/VRonGitHub/RustCord.git
