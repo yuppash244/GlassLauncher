@@ -73,7 +73,8 @@ scaled deployments will need a shared event broker.
 ## Automated Android test build
 
 The repository's `.github/workflows/android-build.yml` workflow initializes the
-Tauri Android project in CI and creates an ARM64 debug APK. The APK is uploaded
+Tauri Android project in CI using the current Android setup action (the retired
+SDK `tools` package is not requested) and creates an ARM64 debug APK. The APK is uploaded
 as the `rustcord-android-debug-arm64` workflow artifact. It is a test build,
 not a Play Store-signed production release.
 
