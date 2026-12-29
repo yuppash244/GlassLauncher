@@ -122,6 +122,7 @@ pub trait PlatformRepository: MessageRepository {
     fn create_session(&self, token_hash: &str, user_id: &str, expires_at: i64) -> StoreResult<()>;
     fn user_for_session(&self, token_hash: &str, now: i64) -> StoreResult<Option<User>>;
     fn revoke_session(&self, token_hash: &str) -> StoreResult<()>;
+    fn list_channels(&self, user_id: &str) -> StoreResult<Vec<Channel>>;
     fn create_channel(&self, name: &str, owner_id: &str) -> StoreResult<Channel>;
     fn add_channel_member(&self, owner_id: &str, channel_id: &str, username: &str) -> StoreResult<User>;
     fn ensure_channel_member(&self, user_id: &str, channel_id: &str) -> StoreResult<()>;
@@ -346,6 +347,20 @@ impl PlatformRepository for SqliteMessageRepository {
         connection.execute("DELETE FROM sessions WHERE token_hash = ?1", params![token_hash])
             .map_err(map_database_error)?;
         Ok(())
+    }
+
+    fn list_channels(&self, user_id: &str) -> StoreResult<Vec<Channel>> {
+        let connection = self.connection.lock().map_err(|_| StoreError::LockPoisoned)?;
+        let mut statement = connection.prepare(
+            "SELECT channels.id, channels.name, channels.owner_id, channels.created_at
+             FROM channels JOIN channel_members ON channel_members.channel_id = channels.id
+             WHERE channel_members.user_id = ?1
+             ORDER BY channels.created_at ASC, channels.id ASC"
+        ).map_err(map_database_error)?;
+        let rows = statement.query_map(params![user_id], |row| Ok(Channel {
+            id: row.get(0)?, name: row.get(1)?, owner_id: row.get(2)?, created_at: row.get(3)?,
+        })).map_err(map_database_error)?;
+        rows.collect::<Result<Vec<_>, _>>().map_err(map_database_error)
     }
 
     fn create_channel(&self, name: &str, owner_id: &str) -> StoreResult<Channel> {
@@ -710,7 +725,7 @@ pub fn router_with_repository(repository: Arc<dyn PlatformRepository>) -> Router
         .route("/v1/auth/login", post(login))
         .route("/v1/auth/me", get(me))
         .route("/v1/auth/logout", post(logout))
-        .route("/v1/channels", post(create_channel))
+        .route("/v1/channels", get(list_channels).post(create_channel))
         .route("/v1/channels/{channel_id}/members", post(add_channel_member))
         .route(
             "/v1/channels/{channel_id}/messages",
