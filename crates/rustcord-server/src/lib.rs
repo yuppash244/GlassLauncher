@@ -99,7 +99,7 @@ pub struct MessagePage {
     pub next_offset: Option<usize>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct AuthResponse {
     pub user: User,
     pub access_token: String,
