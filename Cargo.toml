@@ -1,6 +1,6 @@
 [workspace]
 resolver = "2"
-members = ["crates/rustcord-core"]
+members = ["crates/rustcord-core", "crates/rustcord-server"]
 exclude = ["apps/web/src-tauri"]
 
 [workspace.package]
