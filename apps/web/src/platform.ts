@@ -31,6 +31,8 @@ export function getPlatformUser(){return currentUser;}
 export function getPlatformApiBase(){return apiBase;}
 export async function platformListChannels(){return request<PlatformChannel[]>("/v1/channels");}
 export async function platformCreateChannel(name:string){return request<PlatformChannel>("/v1/channels",{method:"POST",body:JSON.stringify({name})});}
+export async function platformListChannelMembers(channelId:string){return request<PlatformUser[]>(`/v1/channels/${encodeURIComponent(channelId)}/members`);}
+export async function platformAddChannelMember(channelId:string,username:string){return request<{user:PlatformUser}>(`/v1/channels/${encodeURIComponent(channelId)}/members`,{method:"POST",body:JSON.stringify({username})});}
 export async function platformListMessages(channelId:string,offset=0,limit=50){
  return request<PlatformMessagePage>(`/v1/channels/${encodeURIComponent(channelId)}/messages?offset=${offset}&limit=${limit}`);
 }

@@ -9,9 +9,11 @@
 - Argon2 password hashing, random bearer sessions stored as SHA-256 digests, session expiry and logout revocation.
 - Channel owner/member checks; message authorship is derived from the authenticated session.
 - Persistent message history with UUID identifiers and channel/time index.
+- Web client integration for Rustcord account registration/sign-in, channel creation/listing, and API-backed message send/history.
+- Channel member roster and owner-only username invitations, with membership-based access checks.
 
 ## Next implementation milestones
-1. Connect the web client to account registration/login and the Rustcord API.
+1. Replace five-second message polling with authenticated real-time events (WebSockets) and reconnect handling.
 2. Add rate limiting, login throttling, account recovery and deployment hardening.
 3. Move synchronous database and password-hashing work into bounded blocking workers; add performance/load tests.
 4. Add durable direct-message conversations, friend requests, presence and real-time message events.
@@ -19,7 +21,7 @@
 6. Supported Discord server integration through an appropriately permissioned bot; OAuth2 user scopes do not grant unrestricted personal-account messaging.
 7. Tauri 2 Android/iOS build pipelines, native secure credential storage, voice/video, accessibility and signed releases.
 
-The web UI still uses sample data and local state. It is not yet connected to this account/API flow or live Discord messages.
+When signed out, the chat shell uses local preview data. When signed in to a Rustcord account, joined channels, member rosters, and messages are loaded from the configured Rustcord API; new messages refresh through five-second polling. This does not synchronize Discord DMs or messages.
 
 ## Discord OAuth2 foundation
 
@@ -35,4 +37,4 @@ The chat view explicitly labels the current conversation as a local preview. Sam
 
 ## Rust backend API
 
-See [BACKEND.md](BACKEND.md) for startup and endpoint examples. The service now supports local accounts, sessions, owned channels, membership and persisted messages. It is not yet connected to the web frontend; client integration is the next milestone.
+See [BACKEND.md](BACKEND.md) for startup and endpoint examples. The service supports local accounts, sessions, owned/joined channels, membership rosters, owner-only member invitations, and persisted messages. The web client is connected to these endpoints. Message updates currently use five-second polling; real-time push, deployment hardening, and Android secure credential storage remain future work.

@@ -123,6 +123,7 @@ pub trait PlatformRepository: MessageRepository {
     fn user_for_session(&self, token_hash: &str, now: i64) -> StoreResult<Option<User>>;
     fn revoke_session(&self, token_hash: &str) -> StoreResult<()>;
     fn list_channels(&self, user_id: &str) -> StoreResult<Vec<Channel>>;
+    fn list_channel_members(&self, channel_id: &str) -> StoreResult<Vec<User>>;
     fn create_channel(&self, name: &str, owner_id: &str) -> StoreResult<Channel>;
     fn add_channel_member(&self, owner_id: &str, channel_id: &str, username: &str) -> StoreResult<User>;
     fn ensure_channel_member(&self, user_id: &str, channel_id: &str) -> StoreResult<()>;
@@ -359,6 +360,24 @@ impl PlatformRepository for SqliteMessageRepository {
         ).map_err(map_database_error)?;
         let rows = statement.query_map(params![user_id], |row| Ok(Channel {
             id: row.get(0)?, name: row.get(1)?, owner_id: row.get(2)?, created_at: row.get(3)?,
+        })).map_err(map_database_error)?;
+        rows.collect::<Result<Vec<_>, _>>().map_err(map_database_error)
+    }
+
+    fn list_channel_members(&self, channel_id: &str) -> StoreResult<Vec<User>> {
+        let connection = self.connection.lock().map_err(|_| StoreError::LockPoisoned)?;
+        let mut statement = connection.prepare(
+            "SELECT users.id, users.username, users.created_at
+             FROM channel_members
+             JOIN users ON users.id = channel_members.user_id
+             WHERE channel_members.channel_id = ?1
+             ORDER BY CASE channel_members.role WHEN 'owner' THEN 0 ELSE 1 END,
+                      users.username COLLATE NOCASE"
+        ).map_err(map_database_error)?;
+        let rows = statement.query_map(params![channel_id], |row| Ok(User {
+            id: row.get(0)?,
+            username: row.get(1)?,
+            created_at: row.get(2)?,
         })).map_err(map_database_error)?;
         rows.collect::<Result<Vec<_>, _>>().map_err(map_database_error)
     }
@@ -667,6 +686,24 @@ async fn add_channel_member(
     }
 }
 
+async fn list_channel_members(
+    State(state): State<ApiState>,
+    Path(channel_id): Path<String>,
+    headers: HeaderMap,
+) -> Response {
+    let (user, _) = match authenticate(&headers, state.repository.as_ref()) {
+        Ok(auth) => auth,
+        Err(response) => return response,
+    };
+    if let Err(store_error) = state.repository.ensure_channel_member(&user.id, &channel_id) {
+        return store_error_response(store_error);
+    }
+    match state.repository.list_channel_members(&channel_id) {
+        Ok(members) => Json(members).into_response(),
+        Err(store_error) => store_error_response(store_error),
+    }
+}
+
 async fn list_messages(
     State(state): State<ApiState>,
     Path(channel_id): Path<String>,
@@ -737,7 +774,7 @@ pub fn router_with_repository(repository: Arc<dyn PlatformRepository>) -> Router
         .route("/v1/auth/me", get(me))
         .route("/v1/auth/logout", post(logout))
         .route("/v1/channels", get(list_channels).post(create_channel))
-        .route("/v1/channels/{channel_id}/members", post(add_channel_member))
+        .route("/v1/channels/{channel_id}/members", get(list_channel_members).post(add_channel_member))
         .route(
             "/v1/channels/{channel_id}/messages",
             get(list_messages).post(create_message),
@@ -876,6 +913,16 @@ mod tests {
         ).await.unwrap();
         assert_eq!(denied.status(), StatusCode::FORBIDDEN);
 
+        let denied_member_list = app.clone().oneshot(
+            authorized_request(
+                "GET",
+                &format!("/v1/channels/{}/members", channel.id),
+                &bob.access_token,
+                None,
+            )
+        ).await.unwrap();
+        assert_eq!(denied_member_list.status(), StatusCode::FORBIDDEN);
+
         let add_member = authorized_request(
             "POST",
             &format!("/v1/channels/{}/members", channel.id),
@@ -884,6 +931,22 @@ mod tests {
         );
         let added = app.clone().oneshot(add_member).await.unwrap();
         assert_eq!(added.status(), StatusCode::OK);
+
+        let listed_members = app.clone().oneshot(
+            authorized_request(
+                "GET",
+                &format!("/v1/channels/{}/members", channel.id),
+                &alice.access_token,
+                None,
+            )
+        ).await.unwrap();
+        assert_eq!(listed_members.status(), StatusCode::OK);
+        let members_body = to_bytes(listed_members.into_body(), usize::MAX).await.unwrap();
+        let members: Vec<User> = serde_json::from_slice(&members_body).unwrap();
+        assert_eq!(
+            members.iter().map(|member| member.username.as_str()).collect::<Vec<_>>(),
+            vec!["alice", "bob"]
+        );
 
         let allowed = app.oneshot(
             authorized_request("GET", &format!("/v1/channels/{}/messages", channel.id), &bob.access_token, None)
