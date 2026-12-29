@@ -3,12 +3,16 @@ import { isTauri } from "@tauri-apps/api/core";
 import { getNativeAppInfo, type RustcordAppInfo } from "./native";
 import { Activity, Bell, MessageCircle, ChevronDown, Compass, Hash, Headphones, Home, Image, Mic, MoreHorizontal, Plus, Search, Send, Settings, Shield, Smile, Sparkles, Users, Video, Volume2, X } from "lucide-react";
 
-type Message={id:number;name:string;time:string;text:string;avatar:string;color:string;mine?:boolean};
+type Message={id:number;channel:string;name:string;time:string;text:string;avatar:string;color:string;mine?:boolean};
+ type SavedPreferences={accent:string;appearance:string;glass:number;wallpaper:string};
+ const PREFERENCES_KEY="rustcord.preferences.v1";
+ const MESSAGES_KEY="rustcord.messages.v1";
+ const readJson=<T,>(key:string,fallback:T):T=>{try{const value=localStorage.getItem(key);return value?JSON.parse(value) as T:fallback;}catch{return fallback;}};
 const initial:Message[]=[
-{id:1,name:"Shoyo",time:"7:34 PM",text:"Welcome to Rustcord! 🚀 A next-gen community experience, powered by Rust. 💜",avatar:"S",color:"#a855f7"},
-{id:2,name:"Itachi",time:"7:36 PM",text:"This UI is absolutely beautiful. Can't wait to try the theme studio!",avatar:"I",color:"#fb456b"},
-{id:3,name:"Miku",time:"7:38 PM",text:"We should make a community night this weekend ✨",avatar:"M",color:"#22c5d9"},
-{id:4,name:"Zenith",time:"7:40 PM",text:"Voice rooms are going to be amazing.",avatar:"Z",color:"#8b5cf6"}];
+{id:1,channel:"general",name:"Shoyo",time:"7:34 PM",text:"Welcome to Rustcord! 🚀 A next-gen community experience, powered by Rust. 💜",avatar:"S",color:"#a855f7"},
+{id:2,channel:"general",name:"Itachi",time:"7:36 PM",text:"This UI is absolutely beautiful. Can't wait to try the theme studio!",avatar:"I",color:"#fb456b"},
+{id:3,channel:"general",name:"Miku",time:"7:38 PM",text:"We should make a community night this weekend ✨",avatar:"M",color:"#22c5d9"},
+{id:4,channel:"general",name:"Zenith",time:"7:40 PM",text:"Voice rooms are going to be amazing.",avatar:"Z",color:"#8b5cf6"}];
 const serverList=[{name:"Rustcord",letter:"R",color:"linear-gradient(145deg,#a855f7,#6024d6)"},{name:"Anime Hub",letter:"A",color:"linear-gradient(145deg,#ec4899,#8b2d91)"},{name:"Gamers",letter:"G",color:"linear-gradient(145deg,#0ea5e9,#1d4ed8)"},{name:"Design",letter:"D",color:"linear-gradient(145deg,#10b981,#047857)"}];
 const channelList=[{title:"TEXT CHANNELS",items:["general","announcements","anime","gaming","development","media"]},{title:"VOICE CHANNELS",items:["Lounge","Gaming room","Study together"]}];
 const palette=["#a855f7","#3b82f6","#06b6d4","#10b981","#f97316","#ec4899","#eab308"];
@@ -16,9 +20,11 @@ export default function App(){
  const [nativeInfo,setNativeInfo]=useState<RustcordAppInfo|null>(null);
  const [nativeState,setNativeState]=useState<"checking"|"browser"|"connected"|"error">("checking");
  useEffect(()=>{let active=true;if(!isTauri()){setNativeState("browser");return;}getNativeAppInfo().then(info=>{if(active){setNativeInfo(info);setNativeState("connected");}}).catch(()=>{if(active)setNativeState("error");});return ()=>{active=false;};},[]);
- const [view,setView]=useState("chat"),[channel,setChannel]=useState("general"),[draft,setDraft]=useState(""),[messages,setMessages]=useState(initial),[accent,setAccent]=useState("#a855f7"),[appearance,setAppearance]=useState("dark"),[glass,setGlass]=useState(70),[wallpaper,setWallpaper]=useState("aurora"),[search,setSearch]=useState(""),[showMembers,setShowMembers]=useState(false),[mobilePanel,setMobilePanel]=useState<"channels"|"chat"|"members">("chat"),[muted,setMuted]=useState(false),[deafen,setDeafen]=useState(false);
- const filtered=useMemo(()=>messages.filter(m=>m.text.toLowerCase().includes(search.toLowerCase())||m.name.toLowerCase().includes(search.toLowerCase())),[messages,search]);
- const send=()=>{const text=draft.trim();if(!text)return;setMessages(v=>[...v,{id:Date.now(),name:"You",time:"Just now",text,avatar:"Y",color:accent,mine:true}]);setDraft("");};
+ const [view,setView]=useState("chat"),[channel,setChannel]=useState("general"),[draft,setDraft]=useState(""),[messages,setMessages]=useState<Message[]>(()=>readJson(MESSAGES_KEY,initial)),[accent,setAccent]=useState(()=>readJson<SavedPreferences>(PREFERENCES_KEY,{accent:"#a855f7",appearance:"dark",glass:70,wallpaper:"aurora"}).accent),[appearance,setAppearance]=useState(()=>readJson<SavedPreferences>(PREFERENCES_KEY,{accent:"#a855f7",appearance:"dark",glass:70,wallpaper:"aurora"}).appearance),[glass,setGlass]=useState(()=>readJson<SavedPreferences>(PREFERENCES_KEY,{accent:"#a855f7",appearance:"dark",glass:70,wallpaper:"aurora"}).glass),[wallpaper,setWallpaper]=useState(()=>readJson<SavedPreferences>(PREFERENCES_KEY,{accent:"#a855f7",appearance:"dark",glass:70,wallpaper:"aurora"}).wallpaper),[search,setSearch]=useState(""),[showMembers,setShowMembers]=useState(false),[mobilePanel,setMobilePanel]=useState<"channels"|"chat"|"members">("chat"),[muted,setMuted]=useState(false),[deafen,setDeafen]=useState(false);
+ useEffect(()=>{localStorage.setItem(PREFERENCES_KEY,JSON.stringify({accent,appearance,glass,wallpaper} satisfies SavedPreferences));},[accent,appearance,glass,wallpaper]);
+ useEffect(()=>{localStorage.setItem(MESSAGES_KEY,JSON.stringify(messages));},[messages]);
+ const filtered=useMemo(()=>messages.filter(m=>m.channel===channel&&(m.text.toLowerCase().includes(search.toLowerCase())||m.name.toLowerCase().includes(search.toLowerCase()))),[messages,search,channel]);
+ const send=()=>{const text=draft.trim();if(!text)return;setMessages(v=>[...v,{id:Date.now(),channel,name:"You",time:"Just now",text,avatar:"Y",color:accent,mine:true}]);setDraft("");};
  const themeStyle={"--accent":accent,"--glass":glass/100} as CSSProperties;
  return <main className={`app ${appearance} wall-${wallpaper}`} style={themeStyle}>
   <aside className="server-rail"><div className="brand-mark">R</div><div className="rail-line"/>{serverList.map((s,i)=><button key={s.name} title={s.name} className={i===0?"server-icon selected":"server-icon"} style={{background:s.color}}>{s.letter}</button>)}<button className="server-add"><Plus size={20}/></button><div className="rail-spacer"/><button className="rail-action"><Compass/></button><button className="rail-action"><DownloadIcon/></button></aside>
