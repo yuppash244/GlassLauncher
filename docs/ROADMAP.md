@@ -5,18 +5,20 @@
 - Theme Studio controls for dark/light/AMOLED, accent, glass intensity and background atmosphere.
 - Local theme JSON export.
 - Shared Rust domain models and theme validation.
-- Rust message repository contract with an in-memory implementation, message validation, stable ordering and offset pagination tests.
+- Rust message repository contract with thread-safe in-memory storage, validation, stable ordering and offset pagination.
+- Runnable Axum development API with a public health endpoint and bearer-token-protected message create/list endpoints.
 
 ## Next implementation milestones
 1. Tauri 2 native shell, Android/iOS project generation and platform build workflows.
 2. Secure OAuth2 flow and documented Discord API integration.
-3. Replace the development in-memory message store with durable database storage and add authenticated API endpoints.
-4. Real-time event delivery, access control, rate limiting and observability for Rustcord-owned services.
-5. Supported Discord server integration through an appropriately permissioned bot; OAuth2 user scopes do not grant unrestricted personal-account messaging.
-6. Voice/video transport, permissions and call lifecycle.
-7. Automated tests, accessibility, threat modelling and signed releases.
+3. Replace development in-memory storage with a durable database and database migrations.
+4. Replace the shared development API token with per-user authentication and server-derived identity; add channel membership/authorization.
+5. Real-time event delivery, rate limiting, abuse controls and observability for Rustcord-owned services.
+6. Supported Discord server integration through an appropriately permissioned bot; OAuth2 user scopes do not grant unrestricted personal-account messaging.
+7. Voice/video transport, permissions and call lifecycle.
+8. Automated tests, accessibility, threat modelling and signed releases.
 
-The current UI uses sample data and local state. It is not yet connected to Discord or a production messaging backend. Do not represent sample messages as live messages.
+The current UI uses sample data and local state. It is not yet connected to this API or Discord. Do not represent sample messages as live messages.
 
 ## Discord OAuth2 foundation
 
@@ -30,6 +32,6 @@ After OAuth2 sign-in, Rustcord reads the current user's guild list using the doc
 
 The chat view explicitly labels the current conversation as a local preview. Sample messages and the composer are local-only and are not sent to Discord. This prevents the connected account/server list from implying live messaging support.
 
-## Rust message repository foundation
+## Rust message API
 
-`crates/rustcord-server` defines a transport- and database-independent `MessageRepository` boundary and a thread-safe in-memory implementation for local development and tests. It validates message identity and content, enforces a 4,000-character limit, orders messages deterministically, and supports bounded offset pagination. This is not yet a network API, durable database, authentication layer, or real-time service; those remain follow-up milestones.
+The server crate exposes a development Axum API. See [BACKEND.md](BACKEND.md) for local startup and endpoint examples. The health route is public; message routes require a bearer token. Data remains in memory and the shared token is a local development gate, not production user authentication. The web client is not connected to this API yet.
