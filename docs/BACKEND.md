@@ -1,45 +1,71 @@
 # Rustcord backend API (development stage)
 
-The `rustcord-server` crate includes an Axum HTTP service and a SQLite-backed message repository. Messages are stored in a local database file and survive server restarts. This remains a development scaffold, not a production multi-user service.
+Rustcord now has a SQLite-backed API with account registration, password login, revocable bearer sessions, channel ownership/membership, and persistent messages. This is an early self-hosted service foundation, not yet a public production service.
 
 ## Start locally
 
 From the repository root:
 
 ```sh
-RUSTCORD_API_TOKEN='replace-this-with-a-long-random-value' cargo run -p rustcord-server
+cargo run -p rustcord-server
 ```
 
-The server binds to `127.0.0.1:8080` by default and creates `rustcord.db` in the current directory. Set `RUSTCORD_DATABASE_PATH` to choose another database file. Set `RUSTCORD_BIND` only when deliberately testing from another device. Do not expose this development service to the public internet.
+The server binds to `127.0.0.1:8080` by default and creates `rustcord.db` in the current directory. Set `RUSTCORD_DATABASE_PATH` to choose a database file and `RUSTCORD_BIND` to change the listening address. Keep it bound to loopback unless you have deliberately configured a trusted network and firewall.
 
-## Endpoints
+## Authentication endpoints
 
-- `GET /health` — public service health check.
-- `POST /v1/channels/{channel_id}/messages` — create a message.
-- `GET /v1/channels/{channel_id}/messages?limit=50&offset=0` — list a channel's messages.
+- `POST /v1/auth/register` — create an account and return a session.
+- `POST /v1/auth/login` — verify a password and create a session.
+- `GET /v1/auth/me` — return the authenticated user.
+- `POST /v1/auth/logout` — revoke the current session.
+- `GET /health` — public health check.
 
-All message endpoints require `Authorization: Bearer <RUSTCORD_API_TOKEN>`.
+Usernames must be 3–24 ASCII letters, numbers, or underscores. Passwords must be 10–128 characters. Passwords are hashed with Argon2id using a random salt. The server issues a 256-bit random bearer token, stores only its SHA-256 digest, and expires sessions after 30 days. Keep the returned access token private; never place it in logs or source control.
 
-### Create a message
+### Register
 
 ```sh
-curl -X POST 'http://127.0.0.1:8080/v1/channels/general/messages' \
-  -H 'Authorization: Bearer replace-this-with-a-long-random-value' \
+curl -X POST 'http://127.0.0.1:8080/v1/auth/register' \
   -H 'Content-Type: application/json' \
-  -d '{"author_id":"local-user","content":"Hello Rustcord"}'
+  -d '{"username":"alice","password":"a-long-unique-password"}'
 ```
 
-### Read messages
+The response contains `user`, `access_token`, `token_type`, and `expires_at` (Unix seconds).
+
+### Use the session
 
 ```sh
-curl 'http://127.0.0.1:8080/v1/channels/general/messages?limit=50&offset=0' \
-  -H 'Authorization: Bearer replace-this-with-a-long-random-value'
+curl 'http://127.0.0.1:8080/v1/auth/me' \
+  -H 'Authorization: Bearer YOUR_ACCESS_TOKEN'
 ```
 
-The page response contains `items` and `next_offset`. Page sizes are limited to 100, and message content is limited to 4,000 Unicode characters. Message IDs are generated as UUIDs to avoid collisions when the server restarts.
+## Channels and messages
 
-## Storage and current limitations
+- `POST /v1/channels` — create a channel; the creator becomes its owner and first member.
+- `POST /v1/channels/{channel_id}/members` — owner adds an existing user by username.
+- `POST /v1/channels/{channel_id}/messages` — create a message.
+- `GET /v1/channels/{channel_id}/messages?limit=50&offset=0` — retrieve channel history.
 
-SQLite uses a unique message ID, a channel/time index, and WAL journaling. Schema creation runs automatically when the server starts. The in-memory repository remains available for isolated tests.
+All channel and message endpoints require a valid bearer session. Only channel members can read or write messages; only the channel owner can add members. Message authorship is derived from the authenticated session, not accepted from the request body.
 
-This initial API still uses one shared bearer token and accepts `author_id` in the request body for local development. It does not yet provide real user identity, channel-membership authorization, rate limiting, abuse controls, WebSocket events, or production secret management. Before exposing message creation to users, replace the shared token with per-user authentication and derive author identity from the authenticated session. Synchronous SQLite calls should move to a dedicated blocking worker pool or async database driver as concurrency grows. The server is not connected to the web UI or Discord yet.
+### Create a channel and send a message
+
+```sh
+curl -X POST 'http://127.0.0.1:8080/v1/channels' \
+  -H 'Authorization: Bearer YOUR_ACCESS_TOKEN' \
+  -H 'Content-Type: application/json' \
+  -d '{"name":"general"}'
+```
+
+Use the returned channel `id`:
+
+```sh
+curl -X POST 'http://127.0.0.1:8080/v1/channels/CHANNEL_ID/messages' \
+  -H 'Authorization: Bearer YOUR_ACCESS_TOKEN' \
+  -H 'Content-Type: application/json' \
+  -d '{"content":"Hello Rustcord"}'
+```
+
+## Security and remaining work
+
+SQLite stores Argon2 password hashes, hashed session tokens, channel membership, and messages. Raw bearer tokens are not stored. This is still an early version: add rate limiting and login throttling, account recovery, email verification or another anti-abuse policy, security headers, TLS/reverse-proxy deployment guidance, automated database backups, and load testing before public exposure. Synchronous SQLite and password hashing currently run in request handlers; move CPU/blocking work to a bounded blocking pool before higher concurrency. The web UI is not yet connected to this account/API flow, and Discord OAuth2 remains a separate integration.
