@@ -1,8 +1,7 @@
-//! Rustcord's first HTTP API service.
+//! Rustcord's HTTP API service and message repository implementations.
 //!
-//! The current server intentionally uses in-memory storage and a single
-//! development bearer token. Bind to loopback by default; this is not a
-//! production deployment configuration.
+//! SQLite provides durable local storage. The in-memory repository remains
+//! available for isolated tests and development.
 
 use axum::{
     extract::{Path, Query, State},
@@ -12,18 +11,21 @@ use axum::{
     Json, Router,
 };
 use chrono::{SecondsFormat, Utc};
+use rusqlite::{params, Connection};
 use rustcord_core::Message;
 use serde::{Deserialize, Serialize};
 use std::{
     collections::HashMap,
-    sync::{
-        atomic::{AtomicU64, Ordering},
-        Arc, RwLock,
-    },
+    fmt,
+    path::Path as FilePath,
+    sync::{Arc, Mutex, RwLock},
+    time::Duration,
 };
+use uuid::Uuid;
 
 const MAX_PAGE_SIZE: usize = 100;
 const DEFAULT_PAGE_SIZE: usize = 50;
+const MAX_MESSAGE_CHARS: usize = 4_000;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum StoreError {
@@ -31,9 +33,30 @@ pub enum StoreError {
     EmptyContent,
     ContentTooLong { max_chars: usize },
     InvalidPageSize { max: usize },
+    InvalidOffset,
     DuplicateMessageId,
     LockPoisoned,
+    Database(String),
 }
+
+impl fmt::Display for StoreError {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::EmptyField(field) => write!(formatter, "{field} must not be empty"),
+            Self::EmptyContent => write!(formatter, "message content is empty"),
+            Self::ContentTooLong { max_chars } => {
+                write!(formatter, "message exceeds {max_chars} characters")
+            }
+            Self::InvalidPageSize { max } => write!(formatter, "page size must be 1..={max}"),
+            Self::InvalidOffset => write!(formatter, "pagination offset is too large"),
+            Self::DuplicateMessageId => write!(formatter, "message identifier already exists"),
+            Self::LockPoisoned => write!(formatter, "message storage lock is poisoned"),
+            Self::Database(message) => write!(formatter, "database error: {message}"),
+        }
+    }
+}
+
+impl std::error::Error for StoreError {}
 
 pub type StoreResult<T> = Result<T, StoreError>;
 
@@ -44,8 +67,8 @@ pub struct MessagePage {
     pub next_offset: Option<usize>,
 }
 
-/// Persistence boundary. A database-backed implementation can replace the
-/// in-memory store without changing HTTP handlers.
+/// Persistence boundary. Storage implementations can be swapped without
+/// changing HTTP handlers.
 pub trait MessageRepository: Send + Sync {
     fn append(&self, message: Message) -> StoreResult<()>;
     fn list_channel(
@@ -54,6 +77,53 @@ pub trait MessageRepository: Send + Sync {
         offset: usize,
         limit: usize,
     ) -> StoreResult<MessagePage>;
+}
+
+fn validate_message(message: &Message) -> StoreResult<()> {
+    if message.id.trim().is_empty() {
+        return Err(StoreError::EmptyField("id"));
+    }
+    if message.channel_id.trim().is_empty() {
+        return Err(StoreError::EmptyField("channel_id"));
+    }
+    if message.author_id.trim().is_empty() {
+        return Err(StoreError::EmptyField("author_id"));
+    }
+    if message.created_at.trim().is_empty() {
+        return Err(StoreError::EmptyField("created_at"));
+    }
+    if message.content.trim().is_empty() {
+        return Err(StoreError::EmptyContent);
+    }
+    if message.content.chars().count() > MAX_MESSAGE_CHARS {
+        return Err(StoreError::ContentTooLong {
+            max_chars: MAX_MESSAGE_CHARS,
+        });
+    }
+    Ok(())
+}
+
+fn validate_page(offset: usize, limit: usize) -> StoreResult<()> {
+    if limit == 0 || limit > MAX_PAGE_SIZE {
+        return Err(StoreError::InvalidPageSize {
+            max: MAX_PAGE_SIZE,
+        });
+    }
+    if i64::try_from(offset).is_err() {
+        return Err(StoreError::InvalidOffset);
+    }
+    Ok(())
+}
+
+fn map_database_error(error: rusqlite::Error) -> StoreError {
+    match error {
+        rusqlite::Error::SqliteFailure(code, _)
+            if code.code == rusqlite::ErrorCode::ConstraintViolation =>
+        {
+            StoreError::DuplicateMessageId
+        }
+        other => StoreError::Database(other.to_string()),
+    }
 }
 
 #[derive(Default)]
@@ -69,24 +139,7 @@ impl InMemoryMessageRepository {
 
 impl MessageRepository for InMemoryMessageRepository {
     fn append(&self, message: Message) -> StoreResult<()> {
-        if message.id.trim().is_empty() {
-            return Err(StoreError::EmptyField("id"));
-        }
-        if message.channel_id.trim().is_empty() {
-            return Err(StoreError::EmptyField("channel_id"));
-        }
-        if message.author_id.trim().is_empty() {
-            return Err(StoreError::EmptyField("author_id"));
-        }
-        if message.created_at.trim().is_empty() {
-            return Err(StoreError::EmptyField("created_at"));
-        }
-        if message.content.trim().is_empty() {
-            return Err(StoreError::EmptyContent);
-        }
-        if message.content.chars().count() > 4_000 {
-            return Err(StoreError::ContentTooLong { max_chars: 4_000 });
-        }
+        validate_message(&message)?;
 
         let mut channels = self.messages.write().map_err(|_| StoreError::LockPoisoned)?;
         if channels
@@ -112,10 +165,7 @@ impl MessageRepository for InMemoryMessageRepository {
         offset: usize,
         limit: usize,
     ) -> StoreResult<MessagePage> {
-        if limit == 0 || limit > MAX_PAGE_SIZE {
-            return Err(StoreError::InvalidPageSize { max: MAX_PAGE_SIZE });
-        }
-
+        validate_page(offset, limit)?;
         let channels = self.messages.read().map_err(|_| StoreError::LockPoisoned)?;
         let all = channels.get(channel_id).map(Vec::as_slice).unwrap_or(&[]);
         let start = offset.min(all.len());
@@ -127,19 +177,124 @@ impl MessageRepository for InMemoryMessageRepository {
     }
 }
 
+/// Durable SQLite-backed message storage.
+///
+/// The SQLite connection is protected by a mutex because rusqlite connections
+/// are synchronous. For high-throughput deployments, move database calls to a
+/// dedicated blocking worker pool or an asynchronous database driver.
+pub struct SqliteMessageRepository {
+    connection: Mutex<Connection>,
+}
+
+impl SqliteMessageRepository {
+    pub fn open(path: impl AsRef<FilePath>) -> StoreResult<Self> {
+        let connection = Connection::open(path).map_err(map_database_error)?;
+        connection
+            .busy_timeout(Duration::from_secs(5))
+            .map_err(map_database_error)?;
+        connection
+            .execute_batch(
+                "PRAGMA journal_mode = WAL;
+                 PRAGMA foreign_keys = ON;
+                 CREATE TABLE IF NOT EXISTS messages (
+                     id TEXT PRIMARY KEY NOT NULL,
+                     channel_id TEXT NOT NULL,
+                     author_id TEXT NOT NULL,
+                     content TEXT NOT NULL,
+                     created_at TEXT NOT NULL,
+                     edited_at TEXT
+                 );
+                 CREATE INDEX IF NOT EXISTS idx_messages_channel_created
+                     ON messages(channel_id, created_at, id);",
+            )
+            .map_err(map_database_error)?;
+
+        Ok(Self {
+            connection: Mutex::new(connection),
+        })
+    }
+}
+
+impl MessageRepository for SqliteMessageRepository {
+    fn append(&self, message: Message) -> StoreResult<()> {
+        validate_message(&message)?;
+        let connection = self.connection.lock().map_err(|_| StoreError::LockPoisoned)?;
+        connection
+            .execute(
+                "INSERT INTO messages (id, channel_id, author_id, content, created_at, edited_at)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+                params![
+                    message.id,
+                    message.channel_id,
+                    message.author_id,
+                    message.content,
+                    message.created_at,
+                    message.edited_at
+                ],
+            )
+            .map_err(map_database_error)?;
+        Ok(())
+    }
+
+    fn list_channel(
+        &self,
+        channel_id: &str,
+        offset: usize,
+        limit: usize,
+    ) -> StoreResult<MessagePage> {
+        validate_page(offset, limit)?;
+        let connection = self.connection.lock().map_err(|_| StoreError::LockPoisoned)?;
+        let mut statement = connection
+            .prepare(
+                "SELECT id, channel_id, author_id, content, created_at, edited_at
+                 FROM messages
+                 WHERE channel_id = ?1
+                 ORDER BY created_at ASC, id ASC
+                 LIMIT ?2 OFFSET ?3",
+            )
+            .map_err(map_database_error)?;
+        let mut rows = statement
+            .query(params![
+                channel_id,
+                i64::try_from(limit + 1).map_err(|_| StoreError::InvalidPageSize {
+                    max: MAX_PAGE_SIZE
+                })?,
+                i64::try_from(offset).map_err(|_| StoreError::InvalidOffset)?
+            ])
+            .map_err(map_database_error)?;
+
+        let mut items = Vec::with_capacity(limit + 1);
+        while let Some(row) = rows.next().map_err(map_database_error)? {
+            items.push(Message {
+                id: row.get(0).map_err(map_database_error)?,
+                channel_id: row.get(1).map_err(map_database_error)?,
+                author_id: row.get(2).map_err(map_database_error)?,
+                content: row.get(3).map_err(map_database_error)?,
+                created_at: row.get(4).map_err(map_database_error)?,
+                edited_at: row.get(5).map_err(map_database_error)?,
+            });
+        }
+
+        let has_more = items.len() > limit;
+        if has_more {
+            items.pop();
+        }
+        let next_offset = has_more.then_some(offset.saturating_add(limit));
+        Ok(MessagePage { items, next_offset })
+    }
+}
+
 #[derive(Clone)]
 struct ApiState {
     repository: Arc<dyn MessageRepository>,
     api_token: Arc<str>,
-    next_message_id: Arc<AtomicU64>,
 }
 
 impl ApiState {
-    fn new(api_token: String) -> Self {
+    fn new(api_token: String, repository: Arc<dyn MessageRepository>) -> Self {
         Self {
-            repository: Arc::new(InMemoryMessageRepository::new()),
+            repository,
             api_token: Arc::from(api_token),
-            next_message_id: Arc::new(AtomicU64::new(1)),
         }
     }
 }
@@ -203,11 +358,12 @@ fn store_error_response(store_error: StoreError) -> Response {
             StatusCode::BAD_REQUEST,
             format!("Page size must be between 1 and {max}"),
         ),
+        StoreError::InvalidOffset => error(StatusCode::BAD_REQUEST, "Pagination offset is too large"),
         StoreError::DuplicateMessageId => error(
             StatusCode::CONFLICT,
             "Message identifier already exists",
         ),
-        StoreError::LockPoisoned => error(
+        StoreError::LockPoisoned | StoreError::Database(_) => error(
             StatusCode::INTERNAL_SERVER_ERROR,
             "Message storage is temporarily unavailable",
         ),
@@ -253,10 +409,7 @@ async fn create_message(
     }
 
     let message = Message {
-        id: format!(
-            "msg-{}",
-            state.next_message_id.fetch_add(1, Ordering::Relaxed)
-        ),
+        id: Uuid::new_v4().to_string(),
         channel_id,
         author_id: request.author_id,
         content: request.content,
@@ -270,12 +423,21 @@ async fn create_message(
     }
 }
 
-/// Build the API router with a required bearer token.
-///
-/// `GET /health` is public. Message routes require
-/// `Authorization: Bearer <token>`.
+/// Build an API router using the in-memory repository.
 pub fn router(api_token: impl Into<String>) -> Router {
-    let state = ApiState::new(api_token.into());
+    router_with_repository(
+        api_token,
+        Arc::new(InMemoryMessageRepository::new()),
+    )
+}
+
+/// Build the API router with a caller-supplied repository.
+/// The public health route does not require authentication.
+pub fn router_with_repository(
+    api_token: impl Into<String>,
+    repository: Arc<dyn MessageRepository>,
+) -> Router {
+    let state = ApiState::new(api_token.into(), repository);
     Router::new()
         .route("/health", get(health))
         .route(
@@ -285,7 +447,7 @@ pub fn router(api_token: impl Into<String>) -> Router {
         .with_state(state)
 }
 
-/// Run the HTTP server on the provided Tokio listener.
+/// Run the HTTP server with the in-memory repository.
 pub async fn serve(
     listener: tokio::net::TcpListener,
     api_token: impl Into<String>,
@@ -293,11 +455,47 @@ pub async fn serve(
     axum::serve(listener, router(api_token)).await
 }
 
+/// Run the HTTP server with a supplied durable or in-memory repository.
+pub async fn serve_with_repository(
+    listener: tokio::net::TcpListener,
+    api_token: impl Into<String>,
+    repository: Arc<dyn MessageRepository>,
+) -> std::io::Result<()> {
+    axum::serve(listener, router_with_repository(api_token, repository)).await
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use axum::{body::{to_bytes, Body}, http::Request};
+    use std::{
+        fs,
+        path::PathBuf,
+        time::{SystemTime, UNIX_EPOCH},
+    };
     use tower::ServiceExt;
+
+    fn sample_message(id: &str, content: &str) -> Message {
+        Message {
+            id: id.into(),
+            channel_id: "general".into(),
+            author_id: "user-1".into(),
+            content: content.into(),
+            created_at: "2026-01-01T00:00:00Z".into(),
+            edited_at: None,
+        }
+    }
+
+    fn temporary_database_path() -> PathBuf {
+        let nonce = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        std::env::temp_dir().join(format!(
+            "rustcord-test-{}-{nonce}.sqlite",
+            std::process::id()
+        ))
+    }
 
     #[test]
     fn bearer_token_comparison_checks_full_value() {
@@ -369,23 +567,52 @@ mod tests {
     #[test]
     fn repository_rejects_blank_and_oversized_messages() {
         let store = InMemoryMessageRepository::new();
-        let base = Message {
-            id: "msg-1".into(),
-            channel_id: "general".into(),
-            author_id: "user-1".into(),
-            content: " ".into(),
-            created_at: "2026-01-01T00:00:00Z".into(),
-            edited_at: None,
-        };
-        assert_eq!(store.append(base.clone()), Err(StoreError::EmptyContent));
-
-        let oversized = Message {
-            content: "x".repeat(4_001),
-            ..base
-        };
         assert_eq!(
-            store.append(oversized),
-            Err(StoreError::ContentTooLong { max_chars: 4_000 })
+            store.append(sample_message("msg-1", " ")),
+            Err(StoreError::EmptyContent)
         );
+        assert_eq!(
+            store.append(sample_message("msg-2", &"x".repeat(MAX_MESSAGE_CHARS + 1))),
+            Err(StoreError::ContentTooLong {
+                max_chars: MAX_MESSAGE_CHARS
+            })
+        );
+    }
+
+    #[test]
+    fn sqlite_repository_keeps_messages_after_reopen() {
+        let path = temporary_database_path();
+        {
+            let store = SqliteMessageRepository::open(&path).unwrap();
+            store.append(sample_message("persistent-1", "Saved message")).unwrap();
+        }
+
+        {
+            let store = SqliteMessageRepository::open(&path).unwrap();
+            let page = store.list_channel("general", 0, 10).unwrap();
+            assert_eq!(page.items.len(), 1);
+            assert_eq!(page.items[0].id, "persistent-1");
+            assert_eq!(page.items[0].content, "Saved message");
+            assert_eq!(page.next_offset, None);
+        }
+
+        let _ = fs::remove_file(&path);
+        let _ = fs::remove_file(path.with_extension("sqlite-shm"));
+        let _ = fs::remove_file(path.with_extension("sqlite-wal"));
+    }
+
+    #[test]
+    fn sqlite_repository_rejects_duplicate_message_ids() {
+        let path = temporary_database_path();
+        let store = SqliteMessageRepository::open(&path).unwrap();
+        store.append(sample_message("duplicate-1", "first")).unwrap();
+        assert_eq!(
+            store.append(sample_message("duplicate-1", "second")),
+            Err(StoreError::DuplicateMessageId)
+        );
+        drop(store);
+        let _ = fs::remove_file(&path);
+        let _ = fs::remove_file(path.with_extension("sqlite-shm"));
+        let _ = fs::remove_file(path.with_extension("sqlite-wal"));
     }
 }
