@@ -851,6 +851,15 @@ mod tests {
         let channel_body = to_bytes(channel_response.into_body(), usize::MAX).await.unwrap();
         let channel: Channel = serde_json::from_slice(&channel_body).unwrap();
 
+        let listed = app.clone().oneshot(
+            authorized_request("GET", "/v1/channels", &alice.access_token, None)
+        ).await.unwrap();
+        assert_eq!(listed.status(), StatusCode::OK);
+        let listed_body = to_bytes(listed.into_body(), usize::MAX).await.unwrap();
+        let channels: Vec<Channel> = serde_json::from_slice(&listed_body).unwrap();
+        assert_eq!(channels.len(), 1);
+        assert_eq!(channels[0].id, channel.id);
+
         let denied = app.clone().oneshot(
             authorized_request("GET", &format!("/v1/channels/{}/messages", channel.id), &bob.access_token, None)
         ).await.unwrap();
