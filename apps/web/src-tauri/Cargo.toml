@@ -19,8 +19,7 @@ default = []
 # and Discord policy/compliance review are complete.
 upstream-discord = ["dep:discord"]
 upstream-plugins = ["upstream-discord", "dep:rencord"]
-upstream-voice = ["dep:voice"]
-upstream-full = ["upstream-plugins", "upstream-voice"]
+upstream-full = ["upstream-plugins"]
 
 [dependencies]
 tauri = { version = "2", features = [] }
@@ -28,4 +27,3 @@ serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 discord = { path = "../../../vendor/desktop-rustcord/crates/discord", optional = true }
 rencord = { path = "../../../vendor/desktop-rustcord/crates/rencord", optional = true }
-voice = { path = "../../../vendor/desktop-rustcord/crates/voice", optional = true }
