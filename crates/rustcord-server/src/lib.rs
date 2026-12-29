@@ -5,9 +5,8 @@
 //! production deployment configuration.
 
 use axum::{
-    body::{to_bytes, Body},
     extract::{Path, Query, State},
-    http::{header::AUTHORIZATION, HeaderMap, Request, StatusCode},
+    http::{header::AUTHORIZATION, HeaderMap, StatusCode},
     response::{IntoResponse, Response},
     routing::get,
     Json, Router,
@@ -297,7 +296,7 @@ pub async fn serve(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use axum::body::to_bytes;
+    use axum::{body::{to_bytes, Body}, http::Request};
     use tower::ServiceExt;
 
     #[test]

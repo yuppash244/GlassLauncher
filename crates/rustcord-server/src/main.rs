@@ -1,11 +1,15 @@
-use std::{env, error::Error};
+use std::{
+    env,
+    error::Error,
+    io::{Error as IoError, ErrorKind},
+};
 
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn Error>> {
     let token = env::var("RUSTCORD_API_TOKEN")
-        .map_err(|_| "RUSTCORD_API_TOKEN must be set before starting Rustcord Server")?;
+        .map_err(|_| IoError::new(ErrorKind::NotFound, "RUSTCORD_API_TOKEN must be set"))?;
     if token.trim().is_empty() {
-        return Err("RUSTCORD_API_TOKEN must not be empty".into());
+        return Err(IoError::new(ErrorKind::InvalidInput, "RUSTCORD_API_TOKEN must not be empty").into());
     }
 
     let bind = env::var("RUSTCORD_BIND").unwrap_or_else(|_| "127.0.0.1:8080".to_string());
