@@ -10,7 +10,7 @@ use argon2::{
 };
 use axum::{
     extract::{Path, Query, State},
-    http::{header::AUTHORIZATION, HeaderMap, StatusCode},
+    http::{header::{AUTHORIZATION, CONTENT_TYPE}, HeaderMap, StatusCode},
     response::{IntoResponse, Response},
     routing::{get, post},
     Json, Router,
@@ -30,6 +30,7 @@ use std::{
     time::Duration,
 };
 use uuid::Uuid;
+use tower_http::cors::{Any, CorsLayer};
 
 const MAX_PAGE_SIZE: usize = 100;
 const DEFAULT_PAGE_SIZE: usize = 50;
@@ -715,6 +716,7 @@ pub fn router_with_repository(repository: Arc<dyn PlatformRepository>) -> Router
             "/v1/channels/{channel_id}/messages",
             get(list_messages).post(create_message),
         )
+        .layer(CorsLayer::new().allow_origin(Any).allow_methods([axum::http::Method::GET, axum::http::Method::POST]).allow_headers([AUTHORIZATION, CONTENT_TYPE]))
         .with_state(state)
 }
 

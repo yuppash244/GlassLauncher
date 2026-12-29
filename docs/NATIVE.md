@@ -43,3 +43,16 @@ The first Android initialization generates platform project files and may requir
 ## Runtime bridge status
 
 The app header displays whether Rustcord is running in a browser preview or inside the Tauri native host. In a native host it calls the Rust `get_app_info` command and reports the native app version and operating-system platform in the status tooltip. A bridge error is shown if the native command cannot be reached; browser previews do not attempt the native call.
+
+
+## Running the Rustcord API
+
+From the repository root, run:
+
+```sh
+cargo run -p rustcord-server
+```
+
+The API listens on `http://127.0.0.1:8787` by default and creates `rustcord.sqlite3` in the current directory. Override the bind address with `RUSTCORD_BIND` and the database path with `RUSTCORD_DATABASE`.
+
+The web client account screen uses `VITE_RUSTCORD_API_URL` (default `http://127.0.0.1:8787`). Create `apps/web/.env.local` with that variable if the API is hosted elsewhere. The development API currently permits cross-origin requests; production deployment should put the API behind a same-origin HTTPS reverse proxy and add rate limiting/TLS and operational hardening.
