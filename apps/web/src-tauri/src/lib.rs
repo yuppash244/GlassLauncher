@@ -26,10 +26,6 @@ pub mod upstream_plugins {
     pub use rencord::*;
 }
 
-#[cfg(feature = "upstream-voice")]
-pub mod upstream_voice {
-    pub use voice::*;
-}
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
