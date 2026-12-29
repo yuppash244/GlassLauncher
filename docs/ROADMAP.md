@@ -15,3 +15,8 @@
 6. Automated tests, accessibility, threat modelling and signed releases.
 
 The current UI uses sample data and local state. It is not yet connected to Discord or a production messaging backend. Do not represent sample messages as live messages.
+
+
+## Discord OAuth2 foundation
+
+The web client now includes an Authorization Code + PKCE (S256) sign-in flow requesting only `identify` and `guilds`. Configure `VITE_DISCORD_CLIENT_ID` and `VITE_DISCORD_REDIRECT_URI` in `apps/web/.env.local` using the exact redirect URI registered in the Discord Developer Portal. Enable Public Client for a client-secret-free PKCE exchange. Never add a client secret to the app. The access token is held in memory only in this initial web implementation; it is not persisted. Native secure token storage, refresh/re-authentication, guild synchronization, and message capabilities remain separate milestones. Discord OAuth2 scopes do not grant unrestricted personal-account messaging.
