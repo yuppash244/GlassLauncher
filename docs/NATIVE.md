@@ -68,3 +68,29 @@ to connected members of that channel. The browser client falls back to
 15-second REST refreshes while the socket is unavailable and retries the
 connection. The current broadcast fan-out is process-local; horizontally
 scaled deployments will need a shared event broker.
+
+
+## Automated Android test build
+
+The repository's `.github/workflows/android-build.yml` workflow initializes the
+Tauri Android project in CI and creates an ARM64 debug APK. The APK is uploaded
+as the `rustcord-android-debug-arm64` workflow artifact. It is a test build,
+not a Play Store-signed production release.
+
+To build locally, install Java 17, Android SDK Platform/Platform-Tools,
+Build-Tools, NDK side-by-side, and the `aarch64-linux-android` Rust target,
+then run:
+
+```sh
+cd apps/web
+npm install
+npm run tauri:android:init -- --ci --skip-targets-install
+npm run tauri:android:build:apk
+```
+
+Set the GitHub repository variable `RUSTCORD_API_URL` to the deployed Rustcord
+API base URL before producing a device-connected build. It must be reachable
+from the phone over HTTPS (with WebSocket support for live updates). Without
+that variable, the current development default `127.0.0.1:8787` points to the
+phone itself when installed on a device, so account and server chat will not
+connect until an API endpoint is configured.

@@ -1,0 +1,86 @@
+name: Rustcord Android APK
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - "apps/web/**"
+      - "crates/rustcord-core/**"
+      - "Cargo.toml"
+      - ".github/workflows/android-build.yml"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: android-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  android-apk:
+    name: Build ARM64 Android debug APK
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    defaults:
+      run:
+        working-directory: apps/web
+    env:
+      VITE_RUSTCORD_API_URL: ${{ vars.RUSTCORD_API_URL }}
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Set up Java 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v3
+
+      - name: Install Android SDK and NDK
+        run: |
+          yes | sdkmanager --licenses >/dev/null 2>&1 || true
+          sdkmanager --install "platform-tools" "platforms;android-35" "build-tools;35.0.0" "ndk;27.2.12479018"
+          echo "NDK_HOME=$ANDROID_HOME/ndk/27.2.12479018" >> "$GITHUB_ENV"
+          echo "ANDROID_NDK_HOME=$ANDROID_HOME/ndk/27.2.12479018" >> "$GITHUB_ENV"
+
+      - name: Set up Rust Android target
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-linux-android
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Install frontend dependencies
+        run: npm install --no-audit --no-fund
+
+      - name: Warn when no deployed API is configured
+        run: |
+          if [ -z "$VITE_RUSTCORD_API_URL" ]; then
+            echo "::warning::RUSTCORD_API_URL is not configured. The APK will build, but Rustcord accounts and chat will need a reachable HTTPS API endpoint."
+          fi
+
+      - name: Initialize Tauri Android project
+        run: npm run tauri:android:init -- --ci --skip-targets-install
+
+      - name: Build ARM64 debug APK
+        run: npm run tauri:android:build:apk
+
+      - name: Verify APK output
+        run: |
+          find src-tauri/gen/android/app/build/outputs/apk -type f -name "*.apk" -print
+          test -n "$(find src-tauri/gen/android/app/build/outputs/apk -type f -name "*.apk" -print -quit)"
+
+      - name: Upload Android APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: rustcord-android-debug-arm64
+          path: apps/web/src-tauri/gen/android/app/build/outputs/apk/**/*.apk
+          if-no-files-found: error
+          retention-days: 14
