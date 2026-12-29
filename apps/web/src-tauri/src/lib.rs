@@ -16,6 +16,21 @@ fn get_app_info() -> AppInfo {
     }
 }
 
+#[cfg(feature = "upstream-discord")]
+pub mod upstream_discord {
+    pub use discord::{Http, *};
+}
+
+#[cfg(feature = "upstream-plugins")]
+pub mod upstream_plugins {
+    pub use rencord::*;
+}
+
+#[cfg(feature = "upstream-voice")]
+pub mod upstream_voice {
+    pub use voice::*;
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
