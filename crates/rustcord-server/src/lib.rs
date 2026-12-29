@@ -99,11 +99,11 @@ pub struct MessagePage {
     pub next_offset: Option<usize>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AuthResponse {
     pub user: User,
     pub access_token: String,
-    pub token_type: &'static str,
+    pub token_type: String,
     /// Unix timestamp in seconds.
     pub expires_at: i64,
 }
@@ -524,7 +524,7 @@ fn issue_session(repository: &dyn PlatformRepository, user: User) -> Result<Auth
     Ok(AuthResponse {
         user,
         access_token,
-        token_type: "Bearer",
+        token_type: "Bearer".to_string(),
         expires_at,
     })
 }
