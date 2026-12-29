@@ -38,3 +38,8 @@ The first Android initialization generates platform project files and may requir
 ## Native bridge
 
 `src/native.ts` exposes a typed wrapper for the Rust `get_app_info` command. The bridge is intentionally small until authentication and data access are implemented using supported Discord OAuth2/API flows.
+
+
+## Runtime bridge status
+
+The app header displays whether Rustcord is running in a browser preview or inside the Tauri native host. In a native host it calls the Rust `get_app_info` command and reports the native app version and operating-system platform in the status tooltip. A bridge error is shown if the native command cannot be reached; browser previews do not attempt the native call.
