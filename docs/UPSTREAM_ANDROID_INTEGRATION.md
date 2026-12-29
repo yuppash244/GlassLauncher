@@ -1,39 +1,60 @@
 # Upstream engine integration
 
-The upstream desktop RustCord source is pinned in `vendor/desktop-rustcord`.
-The Android application keeps its existing React/Tauri UI and theme system;
-upstream crates are exposed as optional Rust dependencies in the Tauri host.
+The complete upstream source is pinned at `vendor/desktop-rustcord` (upstream
+commit `98bfd4e`). This is the first source-import step: the upstream tree is
+available to this repository without replacing our Android application.
 
-## Feature gates
+**Do not replace the existing mobile UI or theme engine.** The React/Tauri
+application remains the Android presentation layer. The upstream source is
+being adapted behind Rust interfaces and mobile-native bridges.
 
-- `upstream-discord`: upstream Discord REST/Gateway protocol crate.
-- `upstream-plugins`: Rencord plugin engine (also enables Discord models).
-- `upstream-full`: enables the Discord and plugin crates that currently parse in the Android build.
+## Imported upstream components
 
-These gates are deliberately **off by default**. This is a source integration
-step, not a claim that all engines already compile or work on Android. The
-upstream workspace targets desktop operating systems, uses a newer Rust
-toolchain, and contains platform-specific capture/audio dependencies. Enable
-each gate only after its Android build and runtime adapter has been validated.
+| Upstream path | Purpose | Android status |
+|---|---|---|
+| `crates/discord` | Discord REST models/client and Gateway protocol | Source pinned; Android build/runtime integration not verified |
+| `crates/rencord` | Native plugin hooks, settings, WASM plugin runtime and theme translation | Source pinned; Android sandbox/UI bridge not integrated |
+| `crates/voice` | Voice protocol, audio/video and Go Live support | Source pinned; excluded from Android build pending platform port |
+| `apps/rustcord` | Complete upstream desktop application and UI | Reference implementation; desktop shell is not copied into the Android UI |
 
-## Android port requirements
+## Current Rust feature gates
 
-1. Keep the React mobile UI and existing theme engine as the presentation layer.
-2. Port and validate the upstream voice crate manifest, then replace desktop audio-device and screen-capture backends with Android AudioRecord/AudioTrack and MediaProjection integrations, including runtime permissions and foreground-service lifecycle handling.
-3. Adapt the Discord protocol layer to a supported, compliant authentication
-   and API model; never request or store a user's password or session token in
-   the UI.
-3. Replace desktop audio-device and screen-capture backends with Android
-   AudioRecord/AudioTrack and MediaProjection integrations, with runtime
-   permissions and foreground-service lifecycle handling.
-4. Bridge plugin hooks to explicit app events and settings; sandbox untrusted
-   plugin code and require user consent for privileged capabilities.
-5. Gate desktop-only features behind capability checks and provide functional
-   Android equivalents where possible.
+- `upstream-discord`: optional upstream Discord protocol crate.
+- `upstream-plugins`: optional Rencord plugin engine and Discord models.
+- `upstream-full`: enables the currently wired Discord and plugin crates.
+
+All gates remain off by default. A dependency declaration or source checkout is
+not counted as an implemented feature. Each gate must compile for Android and
+be called by the application before it can be marked integrated.
+
+## Port sequence
+
+1. Preserve the current React mobile UI, navigation, and theme system.
+2. Adapt and compile the protocol/model layer for Android, then connect it to
+   the app's native command/event bridge.
+3. Integrate Rencord hooks with message lifecycle events and expose plugin
+   settings in the existing settings UI. Keep WASM plugins sandboxed and
+   permission-gated.
+4. Port voice using Android audio capture/playback APIs and the required
+   foreground-service and runtime-permission lifecycle. Add MediaProjection
+   only for user-approved screen sharing.
+5. Replace desktop-only storage, notifications, clipboard, file picking,
+   image/video decoding, and window APIs with Android equivalents.
+6. Run Android builds and feature-level tests; mark features complete only
+   after runtime verification.
+
+## Discord account compatibility
+
+The upstream desktop project warns that unofficial third-party clients can
+put Discord accounts at risk. This Android port will not collect passwords or
+ask users to paste session tokens. Discord OAuth scopes and supported API
+routes do not provide unrestricted parity with the official personal-account
+client; unsupported account actions must not be represented as working.
 
 ## Licensing
 
 The upstream project is under PolyForm Noncommercial 1.0.0 and includes
-separately licensed dependencies. Preserve its LICENSE, THIRD_PARTY_NOTICES.md,
-and crate-level notices when copying or distributing source/binaries. This
-integration is for noncommercial use under the upstream grant.
+separately licensed dependencies. Preserve its `LICENSE`,
+`THIRD_PARTY_NOTICES.md`, and crate-level notices when copying or
+redistributing source or binaries. This integration is for noncommercial use
+under the upstream grant.
