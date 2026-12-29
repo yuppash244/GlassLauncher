@@ -9,7 +9,7 @@ use argon2::{
     Argon2,
 };
 use axum::{
-    extract::{Path, Query, State},
+    extract::{ws::{Message as WsMessage, WebSocket, WebSocketUpgrade}, Path, Query, State},
     http::{header::{AUTHORIZATION, CONTENT_TYPE}, HeaderMap, StatusCode},
     response::{IntoResponse, Response},
     routing::{get, post},
@@ -30,6 +30,8 @@ use std::{
     time::Duration,
 };
 use uuid::Uuid;
+use tokio::sync::broadcast;
+use futures_util::{SinkExt, StreamExt};
 use tower_http::cors::{Any, CorsLayer};
 
 const MAX_PAGE_SIZE: usize = 100;
@@ -450,6 +452,12 @@ impl PlatformRepository for SqliteMessageRepository {
 #[derive(Clone)]
 struct ApiState {
     repository: Arc<dyn PlatformRepository>,
+    events: broadcast::Sender<Message>,
+}
+
+#[derive(Debug, Deserialize)]
+struct SocketAuth {
+    access_token: String,
 }
 
 #[derive(Debug, Deserialize)]
@@ -578,6 +586,18 @@ fn authenticate(headers: &HeaderMap, repository: &dyn PlatformRepository) -> Res
     Ok((user, token_hash))
 }
 
+fn authenticate_channel_socket(token: &str, channel_id: &str, repository: &dyn PlatformRepository) -> Result<User, Response> {
+    if token.is_empty() || token.len() > 256 {
+        return Err(error(StatusCode::UNAUTHORIZED, "A valid access token is required"));
+    }
+    let token_hash = hash_access_token(token);
+    let user = repository.user_for_session(&token_hash, Utc::now().timestamp())
+        .map_err(store_error_response)?
+        .ok_or_else(|| error(StatusCode::UNAUTHORIZED, "Session is invalid or expired"))?;
+    repository.ensure_channel_member(&user.id, channel_id).map_err(store_error_response)?;
+    Ok(user)
+}
+
 async fn health() -> Json<serde_json::Value> {
     Json(serde_json::json!({ "status": "ok", "service": "rustcord-server" }))
 }
@@ -704,6 +724,64 @@ async fn list_channel_members(
     }
 }
 
+async fn channel_socket(State(state): State<ApiState>, Path(channel_id): Path<String>, upgrade: WebSocketUpgrade) -> Response {
+    upgrade.max_message_size(4 * 1024)
+        .on_upgrade(move |socket| handle_channel_socket(socket, state, channel_id))
+        .into_response()
+}
+
+async fn handle_channel_socket(mut socket: WebSocket, state: ApiState, channel_id: String) {
+    // Browser WebSockets cannot set Authorization headers; authenticate in the first
+    // frame rather than exposing access tokens in URL query strings.
+    let auth_frame = tokio::time::timeout(Duration::from_secs(5), socket.recv()).await;
+    let auth = match auth_frame {
+        Ok(Some(Ok(WsMessage::Text(text)))) => serde_json::from_str::<SocketAuth>(&text).ok(),
+        _ => None,
+    };
+    let Some(auth) = auth else {
+        let _ = socket.send(WsMessage::Close(None)).await;
+        return;
+    };
+    let user = match authenticate_channel_socket(&auth.access_token, &channel_id, state.repository.as_ref()) {
+        Ok(user) => user,
+        Err(_) => {
+            let _ = socket.send(WsMessage::Close(None)).await;
+            return;
+        }
+    };
+
+    // Subscribe before readiness so new messages cannot be missed after the client's
+    // initial history fetch and live connection handshake.
+    let mut events = state.events.subscribe();
+    let ready = serde_json::json!({ "type": "ready", "user_id": user.id });
+    if socket.send(WsMessage::Text(ready.to_string().into())).await.is_err() { return; }
+
+    let (mut sender, mut receiver) = socket.split();
+    loop {
+        tokio::select! {
+            incoming = receiver.next() => match incoming {
+                Some(Ok(WsMessage::Ping(payload))) => {
+                    if sender.send(WsMessage::Pong(payload)).await.is_err() { break; }
+                }
+                Some(Ok(WsMessage::Close(_))) | None | Some(Err(_)) => break,
+                _ => {}
+            },
+            event = events.recv() => match event {
+                Ok(message) if message.channel_id == channel_id => {
+                    let payload = serde_json::json!({ "type": "message", "message": message });
+                    if sender.send(WsMessage::Text(payload.to_string().into())).await.is_err() { break; }
+                }
+                Ok(_) => {}
+                Err(broadcast::error::RecvError::Lagged(_)) => {
+                    let payload = serde_json::json!({ "type": "resync_required" });
+                    if sender.send(WsMessage::Text(payload.to_string().into())).await.is_err() { break; }
+                }
+                Err(broadcast::error::RecvError::Closed) => break,
+            }
+        }
+    }
+}
+
 async fn list_messages(
     State(state): State<ApiState>,
     Path(channel_id): Path<String>,
@@ -752,7 +830,10 @@ async fn create_message(
     };
 
     match state.repository.append(message.clone()) {
-        Ok(()) => (StatusCode::CREATED, Json(message)).into_response(),
+        Ok(()) => {
+            let _ = state.events.send(message.clone());
+            (StatusCode::CREATED, Json(message)).into_response()
+        }
         Err(store_error) => store_error_response(store_error),
     }
 }
@@ -766,7 +847,8 @@ pub fn router() -> Router {
 
 /// Build the API router with a supplied repository.
 pub fn router_with_repository(repository: Arc<dyn PlatformRepository>) -> Router {
-    let state = ApiState { repository };
+    let (events, _) = broadcast::channel(256);
+    let state = ApiState { repository, events };
     Router::new()
         .route("/health", get(health))
         .route("/v1/auth/register", post(register))
@@ -779,6 +861,7 @@ pub fn router_with_repository(repository: Arc<dyn PlatformRepository>) -> Router
             "/v1/channels/{channel_id}/messages",
             get(list_messages).post(create_message),
         )
+        .route("/v1/channels/{channel_id}/ws", get(channel_socket))
         .layer(CorsLayer::new().allow_origin(Any).allow_methods([axum::http::Method::GET, axum::http::Method::POST]).allow_headers([AUTHORIZATION, CONTENT_TYPE]))
         .with_state(state)
 }
@@ -952,6 +1035,23 @@ mod tests {
             authorized_request("GET", &format!("/v1/channels/{}/messages", channel.id), &bob.access_token, None)
         ).await.unwrap();
         assert_eq!(allowed.status(), StatusCode::OK);
+    }
+
+    #[test]
+    fn websocket_handshake_requires_a_valid_channel_member_session() {
+        let repository = SqliteMessageRepository::open(":memory:").unwrap();
+        let alice = repository.register_user("alice", "unused-hash").unwrap();
+        let bob = repository.register_user("bob", "unused-hash").unwrap();
+        let channel = repository.create_channel("general", &alice.id).unwrap();
+        let alice_auth = issue_session(&repository, alice.clone()).unwrap();
+        let bob_auth = issue_session(&repository, bob).unwrap();
+
+        let connected = authenticate_channel_socket(&alice_auth.access_token, &channel.id, &repository).unwrap();
+        assert_eq!(connected.id, alice.id);
+        let invalid = authenticate_channel_socket("not-a-session", &channel.id, &repository).unwrap_err();
+        assert_eq!(invalid.status(), StatusCode::UNAUTHORIZED);
+        let not_a_member = authenticate_channel_socket(&bob_auth.access_token, &channel.id, &repository).unwrap_err();
+        assert_eq!(not_a_member.status(), StatusCode::FORBIDDEN);
     }
 
     #[tokio::test]

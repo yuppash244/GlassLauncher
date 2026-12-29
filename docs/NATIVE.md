@@ -56,3 +56,15 @@ cargo run -p rustcord-server
 The API listens on `http://127.0.0.1:8787` by default and creates `rustcord.sqlite3` in the current directory. Override the bind address with `RUSTCORD_BIND` and the database path with `RUSTCORD_DATABASE`.
 
 The web client account screen uses `VITE_RUSTCORD_API_URL` (default `http://127.0.0.1:8787`). Create `apps/web/.env.local` with that variable if the API is hosted elsewhere. The development API currently permits cross-origin requests; production deployment should put the API behind a same-origin HTTPS reverse proxy and add rate limiting/TLS and operational hardening.
+
+
+## Live channel updates
+
+Authenticated Rustcord chat uses a WebSocket at
+`/v1/channels/{channel_id}/ws`. The client sends its access token in the first
+WebSocket frame (not in the URL); the server checks that the session is valid
+and that the user belongs to the requested channel. New messages are broadcast
+to connected members of that channel. The browser client falls back to
+15-second REST refreshes while the socket is unavailable and retries the
+connection. The current broadcast fan-out is process-local; horizontally
+scaled deployments will need a shared event broker.

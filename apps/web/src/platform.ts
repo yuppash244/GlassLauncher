@@ -39,3 +39,35 @@ export async function platformListMessages(channelId:string,offset=0,limit=50){
 export async function platformSendMessage(channelId:string,content:string){
  return request<PlatformMessage>(`/v1/channels/${encodeURIComponent(channelId)}/messages`,{method:"POST",body:JSON.stringify({content})});
 }
+
+
+export type PlatformLiveStatus = "connecting" | "connected" | "disconnected";
+
+export function connectPlatformChannel(
+ channelId:string,
+ onMessage:(message:PlatformMessage)=>void,
+ onStatus:(status:PlatformLiveStatus)=>void,
+ onResyncRequired:()=>void,
+):()=>void {
+ if(!accessToken)throw new Error("Sign in to connect to live channel updates.");
+ const wsBase=apiBase.replace(/^http:/,"ws:").replace(/^https:/,"wss:");
+ const socket=new WebSocket(`${wsBase}/v1/channels/${encodeURIComponent(channelId)}/ws`);
+ onStatus("connecting");
+ socket.addEventListener("open",()=>{
+  if(!accessToken){socket.close();return;}
+  socket.send(JSON.stringify({access_token:accessToken}));
+ });
+ socket.addEventListener("message",event=>{
+  try{
+   const frame=JSON.parse(String(event.data)) as {type?:string;message?:PlatformMessage};
+   if(frame.type==="ready")onStatus("connected");
+   else if(frame.type==="message"&&frame.message)onMessage(frame.message);
+   else if(frame.type==="resync_required")onResyncRequired();
+  }catch{
+   // Ignore malformed frames; REST remains the recovery source.
+  }
+ });
+ socket.addEventListener("close",()=>onStatus("disconnected"));
+ socket.addEventListener("error",()=>onStatus("disconnected"));
+ return ()=>socket.close();
+}
