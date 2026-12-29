@@ -1,5 +1,5 @@
-import { useMemo, useState } from "react";
-import { Activity, Bell, ChevronDown, Compass, Hash, Headphones, Home, Image, Mic, MoreHorizontal, Plus, Search, Send, Settings, Shield, Smile, Sparkles, Users, Video, Volume2, X } from "lucide-react";
+import { useMemo, useState, type CSSProperties } from "react";
+import { Activity, Bell, MessageCircle, ChevronDown, Compass, Hash, Headphones, Home, Image, Mic, MoreHorizontal, Plus, Search, Send, Settings, Shield, Smile, Sparkles, Users, Video, Volume2, X } from "lucide-react";
 
 type Message={id:number;name:string;time:string;text:string;avatar:string;color:string;mine?:boolean};
 const initial:Message[]=[
@@ -14,7 +14,7 @@ export default function App(){
  const [view,setView]=useState("chat"),[channel,setChannel]=useState("general"),[draft,setDraft]=useState(""),[messages,setMessages]=useState(initial),[accent,setAccent]=useState("#a855f7"),[appearance,setAppearance]=useState("dark"),[glass,setGlass]=useState(70),[wallpaper,setWallpaper]=useState("aurora"),[search,setSearch]=useState(""),[showMembers,setShowMembers]=useState(false),[mobilePanel,setMobilePanel]=useState<"channels"|"chat"|"members">("chat"),[muted,setMuted]=useState(false),[deafen,setDeafen]=useState(false);
  const filtered=useMemo(()=>messages.filter(m=>m.text.toLowerCase().includes(search.toLowerCase())||m.name.toLowerCase().includes(search.toLowerCase())),[messages,search]);
  const send=()=>{const text=draft.trim();if(!text)return;setMessages(v=>[...v,{id:Date.now(),name:"You",time:"Just now",text,avatar:"Y",color:accent,mine:true}]);setDraft("");};
- const themeStyle={"--accent":accent,"--glass":glass/100} as React.CSSProperties;
+ const themeStyle={"--accent":accent,"--glass":glass/100} as CSSProperties;
  return <main className={`app ${appearance} wall-${wallpaper}`} style={themeStyle}>
   <aside className="server-rail"><div className="brand-mark">R</div><div className="rail-line"/>{serverList.map((s,i)=><button key={s.name} title={s.name} className={i===0?"server-icon selected":"server-icon"} style={{background:s.color}}>{s.letter}</button>)}<button className="server-add"><Plus size={20}/></button><div className="rail-spacer"/><button className="rail-action"><Compass/></button><button className="rail-action"><DownloadIcon/></button></aside>
   <aside className={`channel-panel ${mobilePanel==="channels"?"mobile-show":""}`}>
