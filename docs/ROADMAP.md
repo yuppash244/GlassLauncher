@@ -25,3 +25,8 @@ The web client now includes an Authorization Code + PKCE (S256) sign-in flow req
 ## Discord guild list
 
 After OAuth2 sign-in, Rustcord reads the current user's guild list using the documented `GET /users/@me/guilds` endpoint and the `guilds` scope. Server icons are loaded from Discord's public CDN when an icon hash is available; server ownership is labelled. This is a read-only server list, not channel or message synchronization. OAuth2 user scopes do not provide an unrestricted third-party personal-client messaging session. The message composer remains local sample state until a supported messaging architecture is implemented.
+
+
+## Message preview labelling
+
+The chat view explicitly labels the current conversation as a local preview. Sample messages and the composer are local-only and are not sent to Discord. This prevents the connected account/server list from implying live messaging support.

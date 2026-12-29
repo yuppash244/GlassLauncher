@@ -12,3 +12,5 @@
 .message{content-visibility:auto;contain-intrinsic-size:auto 72px;}
 
 .discord-guild-avatar{object-fit:cover;overflow:hidden}.discord-guild-name{min-width:0;flex:1}.discord-guild-owner{flex:0 0 auto;font-size:7px;font-weight:800;letter-spacing:.5px;color:#c4a0ff}.discord-guild-row{min-width:0}
+
+.preview-status{display:inline-flex;align-items:center;gap:6px;margin-top:10px;padding:5px 8px;border:1px solid #eab30844;border-radius:6px;background:#eab3080d;color:#e8c86c;font-size:8px;font-weight:800;letter-spacing:.65px}.preview-status i{width:6px;height:6px;border-radius:50%;background:#eab308}@media(max-width:650px){.preview-status{font-size:7px;letter-spacing:.35px}}
